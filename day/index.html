@@ -1042,7 +1042,7 @@
 
   // ================= 일러스트 스타일 캐릭터 (고양이 / 강아지 / 펭귄) =================
   //   굵은 갈색 외곽선 + 큰 눈(색 테두리 + 반짝점) + 빗금 볼터치
-  const OUT = '#4a3328';
+  const OUT = '#a08470';   // 캐릭터 테두리 색 (진하게 하려면 #4a3328)
   function cEye(g, x, y, s, rim) {            // 큰 눈: 진한 눈동자 + 아래쪽 색 테두리 + 하이라이트
     g.save();
     oval(g, x, y, s * .17, s * .19); g.fillStyle = '#3a2820'; g.fill();
@@ -1089,7 +1089,7 @@
     g.closePath();
   }
   function drawCat(g, d, s) {
-    const lw = Math.max(2.2, s * .075);
+    const lw = Math.max(1.8, s * .06);
     catHead(g, s); g.fillStyle = d.color; g.fill();
     g.save(); catHead(g, s); g.clip();
     // 흰 주둥이 + 턱
@@ -1125,7 +1125,7 @@
   }
 
   function drawDog(g, d, s) {
-    const lw = Math.max(2.2, s * .075);
+    const lw = Math.max(1.8, s * .06);
     // 머리
     oval(g, 0, 0, s * .98, s * .95); g.fillStyle = d.color; g.fill();
     g.save(); oval(g, 0, 0, s * .98, s * .95); g.clip();
@@ -1165,7 +1165,7 @@
   }
 
   function drawPenguin(g, d, s) {
-    const lw = Math.max(2.2, s * .075);
+    const lw = Math.max(1.8, s * .06);
     // 날개 (뒤)
     for (const sx of [-1, 1]) {
       oval(g, sx * s * .95, s * .35, s * .16, s * .3, sx * .55);
@@ -1200,7 +1200,7 @@
     g.strokeStyle = OUT; g.lineWidth = Math.max(1.2, s * .035); g.lineJoin = 'round'; g.stroke();
   }
   // ---- 나머지 11종 (같은 일러스트 스타일) ----
-  function lwOf(s) { return Math.max(2.2, s * .075); }
+  function lwOf(s) { return Math.max(1.8, s * .06); }
   function outCircle(g, x, y, r, fill, s) {
     circle(g, x, y, r); g.fillStyle = fill; g.fill();
     g.strokeStyle = OUT; g.lineWidth = lwOf(s); g.stroke();
