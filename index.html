@@ -191,20 +191,20 @@
   //   ear: 귀 모양 (none/round/soft/fox/flop/koala/bunny/tuft/mane) - 귀도 실제로 부딪힘
   const DANGO = [
     null,
-    { name: '병아리', s: 14, pts: 0, ear: 'none', custom: 'chick', color: '#ffe066', shade: '#d9a93a' },
-    { name: '햄스터', s: 18, pts: 5, ear: 'round', custom: 'hamster', color: '#f5cfa0', shade: '#c99a62', stripe: '#d9a46a' },
-    { name: '다람쥐', s: 22, pts: 10, ear: 'round', custom: 'squirrel', color: '#d69457', shade: '#9a6030', stripe: '#8a5428' },
-    { name: '고양이', s: 26, pts: 20,   ear: 'soft',  custom: 'cat', color: '#d2d2d6', shade: '#8e8e96', stripe: '#9c9ca4', rim: '#9ccc6a' },
-    { name: '강아지', s: 31, pts: 35,   ear: 'flop',  custom: 'dog', color: '#fff6ea', shade: '#c9b49a', earColor: '#c98b55', patch: '#f2cfa0', rim: '#b98a5a' },
-    { name: '여우', s: 36, pts: 60, ear: 'fox', custom: 'fox', color: '#f59a48', shade: '#c96a22' },
-    { name: '펭귄', s: 42, pts: 100,  ear: 'none',  custom: 'penguin', color: '#4a5a7c', shade: '#2e3a54', rim: '#86b6e6' },
-    { name: '판다', s: 48, pts: 160, ear: 'round', custom: 'panda', color: '#ffffff', shade: '#b8b8c4' },
-    { name: '코알라', s: 55, pts: 250, ear: 'koala', custom: 'koala', color: '#b8bcc8', shade: '#7f8696' },
-    { name: '너구리', s: 62, pts: 400, ear: 'round', custom: 'raccoon', color: '#a89c90', shade: '#6f6458' },
-    { name: '곰', s: 70, pts: 650, ear: 'round', custom: 'bear', color: '#b47a4e', shade: '#7f5230' },
-    { name: '사자', s: 78, pts: 1000, ear: 'mane', custom: 'lion', color: '#ffd27a', shade: '#c98a3a', mane: '#e98a3a' },
-    { name: '황금 부엉이', s: 87, pts: 1600, ear: 'tuft', custom: 'owl', color: '#f4c34a', shade: '#c98c0c' },
-    { name: '달토끼', s: 96, pts: 2500, ear: 'bunny', custom: 'rabbit', color: '#ffffff', shade: '#d2c7de' },
+    { name: '병아리', s: 15, pts: 0, ear: 'none', custom: 'chick', color: '#ffe066', shade: '#d9a93a' },
+    { name: '햄스터', s: 19, pts: 5, ear: 'round', custom: 'hamster', color: '#f5cfa0', shade: '#c99a62', stripe: '#d9a46a' },
+    { name: '다람쥐', s: 24, pts: 10, ear: 'round', custom: 'squirrel', color: '#d69457', shade: '#9a6030', stripe: '#8a5428' },
+    { name: '고양이', s: 28, pts: 20,   ear: 'soft',  custom: 'cat', color: '#d2d2d6', shade: '#8e8e96', stripe: '#9c9ca4', rim: '#9ccc6a' },
+    { name: '강아지', s: 33, pts: 35,   ear: 'flop',  custom: 'dog', color: '#fff6ea', shade: '#c9b49a', earColor: '#c98b55', patch: '#f2cfa0', rim: '#b98a5a' },
+    { name: '여우', s: 38, pts: 60, ear: 'fox', custom: 'fox', color: '#f59a48', shade: '#c96a22' },
+    { name: '펭귄', s: 44, pts: 100,  ear: 'none',  custom: 'penguin', color: '#4a5a7c', shade: '#2e3a54', rim: '#86b6e6' },
+    { name: '판다', s: 50, pts: 160, ear: 'round', custom: 'panda', color: '#ffffff', shade: '#b8b8c4' },
+    { name: '코알라', s: 56, pts: 250, ear: 'koala', custom: 'koala', color: '#b8bcc8', shade: '#7f8696' },
+    { name: '너구리', s: 63, pts: 400, ear: 'round', custom: 'raccoon', color: '#a89c90', shade: '#6f6458' },
+    { name: '곰', s: 71, pts: 650, ear: 'round', custom: 'bear', color: '#b47a4e', shade: '#7f5230' },
+    { name: '사자', s: 79, pts: 1000, ear: 'mane', custom: 'lion', color: '#ffd27a', shade: '#c98a3a', mane: '#e98a3a' },
+    { name: '황금 부엉이', s: 88, pts: 1600, ear: 'tuft', custom: 'owl', color: '#f4c34a', shade: '#c98c0c' },
+    { name: '달토끼', s: 97, pts: 2500, ear: 'bunny', custom: 'rabbit', color: '#ffffff', shade: '#d2c7de' },
   ];
   const SIZE = 1.35;         // 동물 크기 배율 (크게 하려면 숫자를 올리기)
   DANGO.forEach(d => { if (d) d.s = Math.round(d.s * SIZE); });
@@ -875,7 +875,8 @@
   // ================= 물리 (Matter.js) =================
   const W = 400, H = 600;
   const HOLD_Y = 60;          // 들고 있는 경단 높이
-  const DANGER_Y = 110;       // 이 선 위로 경단이 쌓이면 위험
+  const holdY = lv => Math.max(HOLD_Y, -TOP[lv] + 8);   // 큰 동물은 귀가 안 잘리게 조금 아래에서 들기
+  const DANGER_Y = 150;       // 이 선 위로 경단이 쌓이면 위험
   const STEP = 1000 / 120;    // ms
 
   const engine = Engine.create({ positionIterations: 10, velocityIterations: 8 });
@@ -895,7 +896,7 @@
 
   function randLevel() {
     const x = Math.random();
-    return x < .38 ? 1 : x < .68 ? 2 : x < .88 ? 3 : 4;
+    return x < .3 ? 1 : x < .55 ? 2 : x < .75 ? 3 : x < .9 ? 4 : 5;   // 1~5단계가 나옴
   }
   const BODY_OPT = { friction: .3, frictionStatic: .7, frictionAir: .006, restitution: BOUNCE, density: .0012, slop: .03 };
   // x, y = 머리 중심.  머리(원) + 귀 조각들을 하나의 몸체로 묶는다
@@ -1049,7 +1050,7 @@
 
     // 들고 있는 경단 + 조준선
     if (!over && canDrop) {
-      const x = clampAim(aimX, cur), y = HOLD_Y + Math.sin(now * 4) * 2;
+      const x = clampAim(aimX, cur), y = holdY(cur) + Math.sin(now * 4) * 2;
       ctx.save();
       ctx.strokeStyle = 'rgba(160,110,70,.35)'; ctx.lineWidth = 2; ctx.setLineDash([4, 6]);
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, H); ctx.stroke();
@@ -1138,7 +1139,7 @@
       toast('주머니가 비었어요 · ' + fmtTime(msToNext()) + ' 뒤 +' + REFILL_AMOUNT);
       return;
     }
-    addPiece(cur, clampAim(aimX, cur), HOLD_Y);
+    addPiece(cur, clampAim(aimX, cur), holdY(cur));
     canDrop = false;
     setTimeout(() => { cur = randLevel(); canDrop = true; }, 550);
   }
