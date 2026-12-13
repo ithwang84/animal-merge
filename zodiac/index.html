@@ -303,7 +303,7 @@
   <div class="moon"></div>
   <div class="parade" id="parade"></div>
   <h1 class="logo">몽글몽글<br><span>동물원</span></h1>
-  <div class="logo-sub">같은 동물끼리 콩! 12간지를 모두 만나요</div>
+  <div class="logo-sub">12간지를 모두 지나 장화 신은 고양이를 만나요</div>
   <div class="pills"><span class="pill">🏆 최고 <b id="tBest">0</b></span><span class="pill">👜 주머니 <b id="tCharges">300</b></span></div>
   <div class="menu">
     <button class="primary big" id="startBtn">시작하기</button>
@@ -323,23 +323,24 @@
   //   ear: 귀 모양 (none/round/soft/fox/flop/koala/bunny/tuft/mane) - 귀도 실제로 부딪힘
   const DANGO = [
     null,
-    { name: '쥐', s: 14, pts: 0, ear: 'mouse', custom: 'mouse', color: '#cfc7d6', shade: '#8f86a0' },
-    { name: '소', s: 18, pts: 5, ear: 'cow', custom: 'cow', color: '#fffaf2', shade: '#b8a898', patch: '#5a4a48' },
-    { name: '호랑이', s: 22, pts: 10, ear: 'round', custom: 'tiger', color: '#ffb347', shade: '#c97a20' },
-    { name: '토끼', s: 26, pts: 20, ear: 'bunny', custom: 'bunny', color: '#ffffff', shade: '#d2c7de' },
-    { name: '용', s: 30, pts: 35, ear: 'cow', custom: 'dragon', color: '#7fd0a8', shade: '#4fa080' },
-    { name: '뱀', s: 34, pts: 60, ear: 'none', custom: 'snake', color: '#a8d870', shade: '#6f9a40', patch: '#7fb850' },
-    { name: '말', s: 38, pts: 100, ear: 'soft', custom: 'horse', color: '#c98a55', shade: '#8a5a32', mane: '#6b4228' },
-    { name: '양', s: 43, pts: 160, ear: 'none', custom: 'sheep', color: '#fffdf6', shade: '#c8b8a0', face: '#f3d6b8' },
-    { name: '원숭이', s: 48, pts: 250, ear: 'side', custom: 'monkey', color: '#b07a4e', shade: '#7a5030', face: '#f6d6b0' },
-    { name: '닭', s: 53, pts: 400, ear: 'comb', custom: 'rooster', color: '#ffffff', shade: '#d8c8b0' },
-    { name: '개', s: 58, pts: 650, ear: 'flop', custom: 'dog', color: '#f6dcaa', shade: '#c9b49a', earColor: '#8a5a3a', patch: '#c08a55', rim: '#b98a5a' },
-    { name: '돼지', s: 63, pts: 1000, ear: 'pig', custom: 'pig', color: '#ffc2cf', shade: '#e08aa0' },
+    { name: '쥐', s: 12, pts: 0, ear: 'mouse', custom: 'mouse', color: '#cfc7d6', shade: '#8f86a0' },
+    { name: '소', s: 15, pts: 5, ear: 'cow', custom: 'cow', color: '#fffaf2', shade: '#b8a898', patch: '#5a4a48' },
+    { name: '호랑이', s: 18, pts: 10, ear: 'round', custom: 'tiger', color: '#ffb347', shade: '#c97a20' },
+    { name: '토끼', s: 22, pts: 20, ear: 'bunny', custom: 'bunny', color: '#ffffff', shade: '#d2c7de' },
+    { name: '용', s: 26, pts: 35, ear: 'cow', custom: 'dragon', color: '#7fd0a8', shade: '#4fa080' },
+    { name: '뱀', s: 30, pts: 60, ear: 'none', custom: 'snake', color: '#a8d870', shade: '#6f9a40', patch: '#7fb850' },
+    { name: '말', s: 34, pts: 100, ear: 'soft', custom: 'horse', color: '#c98a55', shade: '#8a5a32', mane: '#6b4228' },
+    { name: '양', s: 38, pts: 160, ear: 'none', custom: 'sheep', color: '#fffdf6', shade: '#c8b8a0', face: '#f3d6b8' },
+    { name: '원숭이', s: 42, pts: 250, ear: 'side', custom: 'monkey', color: '#b07a4e', shade: '#7a5030', face: '#f6d6b0' },
+    { name: '닭', s: 46, pts: 400, ear: 'comb', custom: 'rooster', color: '#ffffff', shade: '#d8c8b0' },
+    { name: '개', s: 51, pts: 650, ear: 'flop', custom: 'dog', color: '#f6dcaa', shade: '#c9b49a', earColor: '#8a5a3a', patch: '#c08a55', rim: '#b98a5a' },
+    { name: '돼지', s: 56, pts: 1000, ear: 'pig', custom: 'pig', color: '#ffc2cf', shade: '#e08aa0' },
+    { name: '장화 신은 고양이', s: 61, pts: 1600, ear: 'hat', custom: 'puss', color: '#c9cbd8', shade: '#8e90a0', stripe: '#9a9cae', hat: '#6a3a5a', feather: '#ffe9f0' },
   ];
   const SIZE = 1.35;         // 동물 크기 배율 (크게 하려면 숫자를 올리기)
   DANGO.forEach(d => { if (d) d.s = Math.round(d.s * SIZE); });
   const MAX = DANGO.length - 1;
-  const MAX_BONUS = 3000;    // 돼지 두 마리가 만나면 사라지며 보너스
+  const MAX_BONUS = 5000;    // 고양이 두 마리가 만나면 사라지며 보너스
   const BOUNCE = 0.15;       // 튀는 정도 (0 = 안 튐, 1 = 끝없이 튐)
 
   // ---- 충돌 모양 : 머리(원) + 작고 둥근 귀(원) ----  (머리 중심 기준 좌표)
@@ -359,6 +360,7 @@
       case 'side':  pair(s * .92, -s * .05, s * .28); break;
       case 'comb':  P.push({ x: 0, y: -s * 1.12, r: s * .21 }); pair(s * .22, -s * 1.0, s * .18); break;
       case 'pig':   pair(s * .58, -s * .72, s * .22); break;
+      case 'hat':   P.push({ x: 0, y: -s * .98, r: s * .34 }); pair(s * .58, -s * .78, s * .18); pair(s * .74, -s * .62, s * .2); break;
     }
     return P;
   }
@@ -1104,7 +1106,77 @@
     smileLine(g, s, s * .66, .1);
   }
 
-  const CUSTOM = { mouse: drawMouse, cow: drawCow, tiger: drawTiger, bunny: drawBunny, dragon: drawDragon, snake: drawSnake,
+  function drawPuss(g, d, s) {                        // 13 장화 신은 고양이 (앙칼진 표정 + 깃털 모자)
+    for (const sx of [-1, 1]) {                       // 귀 (모자 옆으로 삐죽)
+      softEarPath(g, sx * s * .7, -s * .58, s * .46, s * .62, sx * .55);
+      g.fillStyle = d.color; g.fill(); g.strokeStyle = OUT; g.lineWidth = lwOf(s); g.lineJoin = 'round'; g.stroke();
+      softEarPath(g, sx * s * .7, -s * .56, s * .24, s * .36, sx * .55); g.fillStyle = '#ffb3c0'; g.fill();
+    }
+    outCircle(g, 0, 0, s * .97, d.color, s);
+    g.save(); circle(g, 0, 0, s * .97); g.clip();
+    oval(g, 0, s * .66, s * .55, s * .42); g.fillStyle = '#fbfbff'; g.fill();          // 흰 주둥이
+    g.strokeStyle = d.stripe; g.lineWidth = s * .07; g.lineCap = 'round';                 // 볼 줄무늬
+    for (const sx of [-1, 1]) for (const k of [0, 1]) {
+      g.beginPath(); g.moveTo(sx * s * 1.0, s * (-.05 + k * .16)); g.lineTo(sx * s * .8, s * (-.02 + k * .16)); g.stroke();
+    }
+    g.restore();
+    circle(g, 0, 0, s * .97); g.strokeStyle = OUT; g.lineWidth = lwOf(s); g.stroke();
+
+    // 앙칼진 눈: 금빛 눈동자 + 눈꼬리가 올라간 반쯤 감은 눈꺼풀
+    for (const sx of [-1, 1]) {
+      const ex = sx * s * .38, ey = s * .08;
+      g.save();
+      oval(g, ex, ey, s * .17, s * .15); g.fillStyle = '#e8c33a'; g.fill();
+      oval(g, ex, ey, s * .17, s * .15); g.clip();
+      oval(g, ex + sx * s * .01, ey + s * .01, s * .06, s * .13); g.fillStyle = '#2e2420'; g.fill();
+      circle(g, ex - s * .03, ey - s * .02, s * .035); g.fillStyle = '#fff'; g.fill();
+      g.beginPath();                                  // 눈꺼풀 (안쪽이 낮고 바깥이 높음)
+      g.moveTo(ex - s * .22, ey - s * .2);
+      g.lineTo(ex + s * .22, ey - s * .2);
+      g.lineTo(ex + sx * s * .2, ey - s * .1);
+      g.lineTo(ex - sx * s * .2, ey - s * .0);
+      g.closePath(); g.fillStyle = d.color; g.fill();
+      g.restore();
+      g.strokeStyle = '#3a2820'; g.lineWidth = Math.max(1.6, s * .045); g.lineCap = 'round';   // 눈꺼풀 선
+      g.beginPath(); g.moveTo(ex - sx * s * .19, ey - s * .005); g.lineTo(ex + sx * s * .2, ey - s * .1); g.stroke();
+      g.beginPath(); g.moveTo(ex + sx * s * .2, ey - s * .1); g.lineTo(ex + sx * s * .27, ey - s * .14); g.stroke();   // 눈꼬리
+    }
+    blush(g, s, .38, .62);
+    // 코 + 씩 웃는 입 (한쪽만 올라감) + 송곳니
+    g.beginPath();
+    g.moveTo(-s * .06, s * .3); g.quadraticCurveTo(0, s * .27, s * .06, s * .3);
+    g.quadraticCurveTo(s * .02, s * .37, 0, s * .37); g.quadraticCurveTo(-s * .02, s * .37, -s * .06, s * .3);
+    g.fillStyle = '#ff8fa0'; g.fill();
+    g.strokeStyle = OUT; g.lineWidth = Math.max(1.3, s * .032); g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(0, s * .37); g.lineTo(0, s * .42);
+    g.moveTo(-s * .12, s * .44); g.quadraticCurveTo(-s * .05, s * .48, 0, s * .42);
+    g.quadraticCurveTo(s * .08, s * .47, s * .17, s * .36);
+    g.stroke();
+    g.beginPath(); g.moveTo(s * .07, s * .45); g.lineTo(s * .1, s * .53); g.lineTo(s * .125, s * .435); g.closePath();
+    g.fillStyle = '#fff'; g.fill(); g.lineWidth = Math.max(1, s * .02); g.stroke();
+    // 수염
+    g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = Math.max(1, s * .026);
+    for (const sx of [-1, 1]) for (const k of [0, 1]) {
+      g.beginPath(); g.moveTo(sx * s * .8, s * (.36 + k * .1)); g.lineTo(sx * s * 1.08, s * (.28 + k * .16)); g.stroke();
+    }
+    // 깃털 모자 (살짝 기울임)
+    g.save(); g.translate(0, -s * .84); g.rotate(-.12); g.scale(1.3, 1.3);
+    g.beginPath();                                    // 깃털
+    g.moveTo(s * .2, -s * .12);
+    g.bezierCurveTo(s * .55, -s * .55, s * .95, -s * .45, s * 1.0, -s * .1);
+    g.bezierCurveTo(s * .75, -s * .3, s * .5, -s * .25, s * .2, -s * .12);
+    g.fillStyle = d.feather; g.fill(); g.strokeStyle = OUT; g.lineWidth = lwOf(s) * .8; g.lineJoin = 'round'; g.stroke();
+    g.beginPath();                                    // 모자 몸통
+    g.moveTo(-s * .36, s * .02);
+    g.bezierCurveTo(-s * .38, -s * .42, s * .38, -s * .42, s * .36, s * .02);
+    g.closePath(); g.fillStyle = d.hat; g.fill(); g.strokeStyle = OUT; g.lineWidth = lwOf(s); g.stroke();
+    g.fillStyle = '#ffd34d'; g.fillRect(-s * .35, -s * .1, s * .7, s * .09);            // 금색 띠
+    outOval(g, 0, s * .04, s * .74, s * .13, 0, d.hat, s);                                // 챙
+    g.restore();
+  }
+
+  const CUSTOM = { puss: drawPuss, mouse: drawMouse, cow: drawCow, tiger: drawTiger, bunny: drawBunny, dragon: drawDragon, snake: drawSnake,
     horse: drawHorse, sheep: drawSheep, monkey: drawMonkey, rooster: drawRooster, pig: drawPig, cat: drawCat, dog: drawDog, penguin: drawPenguin, chick: drawChick, hamster: drawHamster,
     squirrel: drawSquirrel, fox: drawFox, panda: drawPanda, koala: drawKoala, raccoon: drawRaccoon,
     bear: drawBear, lion: drawLion, owl: drawOwl, rabbit: drawRabbit };
@@ -1249,7 +1321,7 @@
 
   function randLevel() {
     const x = Math.random();
-    return x < .22 ? 1 : x < .44 ? 2 : x < .64 ? 3 : x < .8 ? 4 : x < .92 ? 5 : 6;   // 1~6단계가 나옴
+    return x < .18 ? 1 : x < .36 ? 2 : x < .53 ? 3 : x < .68 ? 4 : x < .81 ? 5 : x < .92 ? 6 : 7;   // 1~7단계가 나옴
   }
   const BODY_OPT = { friction: .3, frictionStatic: .7, frictionAir: .006, restitution: BOUNCE, density: .0012, slop: .03 };
   // x, y = 머리 중심.  머리(원) + 귀 조각들을 하나의 몸체로 묶는다
@@ -1302,7 +1374,7 @@
       sfx.merge(a.lv, combo);
       if (a.lv === MAX) {
         addScore(MAX_BONUS + bonusOf(MAX_BONUS), mx, my);
-        toast('🐷 복돼지 두 마리! 복이 터졌어요 +' + MAX_BONUS);
+        toast('😼 고양이 두 마리! 12간지 대역전 +' + MAX_BONUS);
         shake = .4;
       } else {
         const lv = a.lv + 1;
@@ -1821,7 +1893,7 @@
     $('title').classList.add('show');
   }
   (function buildTitle() {
-    const lvs = [1, 3, 5, 9, 12], sizes = [46, 56, 66, 78, 92];
+    const lvs = [1, 3, 5, 12, 13], sizes = [46, 56, 66, 78, 96];
     $('parade').innerHTML = lvs.map((lv, i) =>
       `<img src="${ICON[lv]}" width="${sizes[i]}" height="${sizes[i]}" style="animation-delay:${-i * .3}s" alt="">`).join('');
     let st = '';
