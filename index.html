@@ -1472,8 +1472,13 @@
     const row = (k, label) => `<div class="opt ${SET[k] ? 'on' : ''}" data-k="${k}"><span>${label}</span><div class="sw"></div></div>`;
     openModal(`<h3>설정</h3>
       ${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
-      <div class="menu"><button class="primary" id="setClose">닫기</button></div>
+      <div class="menu"><button id="fillBtn">🧪 주머니 100개로 채우기 (테스트용)</button>
+        <button class="primary" id="setClose">닫기</button></div>
       <div class="ver">몽글몽글 동물원 v1.0</div>`);
+    $('fillBtn').onclick = () => {          // [테스트용] 출시 전에 지우기
+      charges = CHARGE_MAX; refillAt = Date.now(); saveCharges(); updateCharges();
+      $('tCharges').textContent = charges; toast('주머니를 100개로 채웠어요');
+    };
     modal.querySelectorAll('.opt').forEach(el => el.onclick = () => {
       const k = el.dataset.k; SET[k] = !SET[k]; saveSet();
       el.classList.toggle('on', SET[k]);
