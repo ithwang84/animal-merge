@@ -24,7 +24,7 @@
     user-select: none; -webkit-user-select: none;
   }
   body {
-    display: flex; justify-content: center;
+    display: flex; justify-content: center; align-items: center;
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
     background:
       radial-gradient(circle at 15% 8%, rgba(255,190,110,.35), transparent 32%),
@@ -49,7 +49,7 @@
 
   .wrap {
     position: relative; z-index: 1;
-    width: min(calc(100vw - 20px), 440px, calc((100dvh - 215px) * 0.6667 + 24px));
+    width: min(calc(100vw - 20px), 440px, calc((100dvh - 160px) * 0.6667 + 24px));
     display: flex; flex-direction: column; gap: 9px; padding-top: 10px;
   }
 
@@ -154,6 +154,104 @@
     transition: transform 250ms, visibility 250ms;
   }
   .toast.show { transform: translate(-50%, 0); visibility: visible; }
+
+  /* ---------- 상단 점수판 ---------- */
+  .icon-btn {
+    flex: none; width: 46px; padding: 0; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 5px;
+  }
+  .icon-btn i { display: block; width: 5px; height: 18px; border-radius: 3px; background: #fff3dc; }
+  .score-box {
+    flex: 1; border-radius: 12px; padding: 3px 10px 4px; text-align: center; line-height: 1.05;
+    background: repeating-linear-gradient(92deg, rgba(0,0,0,.07) 0 2px, transparent 2px 9px), linear-gradient(var(--wood-light), var(--wood));
+    box-shadow: inset 0 -4px 0 var(--wood-dark), 0 4px 10px rgba(0,0,0,.35);
+    color: #fff3dc; text-shadow: 0 2px 0 var(--wood-dark);
+  }
+  .score-box b { display: block; font-size: 28px; font-weight: 400; transition: transform .12s; }
+  .score-box b.bump { transform: scale(1.15); }
+  .score-box small { font-size: 12px; opacity: .92; }
+
+  /* ---------- 전체 화면 (타이틀) ---------- */
+  .screen {
+    position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: 20px; text-align: center;
+    background:
+      radial-gradient(circle at 15% 8%, rgba(255,190,110,.35), transparent 32%),
+      radial-gradient(circle at 88% 22%, rgba(255,140,170,.22), transparent 30%),
+      radial-gradient(circle at 50% 110%, rgba(255,200,140,.3), transparent 45%),
+      linear-gradient(var(--night1), var(--night2));
+  }
+  .screen.show { display: flex; animation: fade .3s both; }
+  .moon { position: absolute; top: 6%; right: 12%; width: 54px; height: 54px; border-radius: 50%;
+          background: #fff3c4; box-shadow: 0 0 30px rgba(255,240,180,.5); }
+  .moon::after { content: ""; position: absolute; left: 14px; top: 8px; width: 46px; height: 46px; border-radius: 50%; background: var(--night1); }
+  .stars i { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff6d8; animation: twinkle 2.4s infinite; }
+  @keyframes twinkle { 50% { opacity: .2; } }
+  .logo { margin: 0; font-weight: 400; font-size: clamp(44px, 13vw, 60px); line-height: 1; color: #fff3dc;
+          text-shadow: 0 4px 0 var(--pink-dark), 0 8px 0 rgba(0,0,0,.25); letter-spacing: 2px; }
+  .logo-sub { color: #f3d9c0; font-size: 17px; margin-top: -4px; }
+  .parade { display: flex; justify-content: center; align-items: flex-end; gap: 2px; height: 104px; }
+  .parade img { animation: bob 1.6s ease-in-out infinite; filter: drop-shadow(0 4px 4px rgba(0,0,0,.3)); }
+  @keyframes bob { 50% { transform: translateY(-9px) rotate(-4deg); } }
+  .pills { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .pill { background: rgba(255,240,220,.12); color: #fff3dc; border-radius: 999px; padding: 6px 14px; font-size: 15px;
+          box-shadow: inset 0 0 0 1px rgba(255,230,200,.2); }
+  .menu { display: flex; flex-direction: column; gap: 10px; width: min(300px, 82vw); }
+  .menu .row { display: flex; gap: 8px; }
+  .menu button { font-size: 18px; }
+  .menu button.big { font-size: 26px; padding: 14px 12px 17px; }
+
+  /* ---------- 팝업 (일시정지·설정·도감·결과) ---------- */
+  .modal {
+    position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center; padding: 16px;
+    background: rgba(25,16,32,.6); backdrop-filter: blur(3px);
+  }
+  .modal.show { display: flex; animation: fade .22s both; }
+  .modal .paper { width: min(380px, 100%); max-height: 92dvh; }
+  .modal .paper .menu { width: 100%; }
+  .paper .stats { display: flex; gap: 6px; width: 100%; }
+  .paper .stats div { flex: 1; background: #fff; border-radius: 10px; padding: 6px 4px; box-shadow: inset 0 -2px 0 #efe2c9; }
+  .paper .stats span { display: block; font-size: 12px; color: #a07b5a; }
+  .paper .stats b { font-size: 20px; font-weight: 400; }
+  .ribbon { background: var(--pink); color: #fff; border-radius: 8px; padding: 4px 14px; font-size: 18px;
+            box-shadow: inset 0 -3px 0 var(--pink-dark); animation: pop .5s .4s both; }
+  @keyframes pop { from { transform: scale(0); } 70% { transform: scale(1.2); } to { transform: none; } }
+  .result-ico { animation: bob 1.6s ease-in-out infinite; }
+
+  /* 설정 스위치 */
+  .opt { width: 100%; display: flex; align-items: center; justify-content: space-between; background: #fff; border-radius: 12px;
+         padding: 10px 14px; font-size: 18px; box-shadow: inset 0 -2px 0 #efe2c9; cursor: pointer; }
+  .sw { width: 52px; height: 30px; border-radius: 999px; background: #d9c9b4; position: relative; transition: background .2s; }
+  .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff;
+               box-shadow: 0 2px 4px rgba(0,0,0,.25); transition: left .2s; }
+  .opt.on .sw { background: #7cc46a; }
+  .opt.on .sw::after { left: 25px; }
+  .ver { font-size: 12px; color: #b9977a; }
+
+  /* 새 친구 발견 카드 */
+  .discover {
+    position: absolute; left: 50%; top: 38%; z-index: 12; pointer-events: none;
+    transform: translate(-50%, -50%) scale(0); opacity: 0;
+    background: var(--hanji); border-radius: 18px; padding: 12px 22px 14px; text-align: center;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 0 0 3px #ecdcbf;
+  }
+  .discover.show { animation: discover 1.9s both; }
+  @keyframes discover {
+    0% { transform: translate(-50%, -50%) scale(.3); opacity: 0; }
+    15% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; }
+    22%, 80% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    100% { transform: translate(-50%, -60%) scale(.9); opacity: 0; }
+  }
+  .discover small { display: block; color: var(--pink-dark); font-size: 15px; }
+  .discover b { display: block; font-weight: 400; font-size: 24px; }
+  .discover img { width: 84px; height: 84px; }
+
+  /* 튜토리얼 */
+  .tut { position: absolute; inset: 12px; z-index: 11; pointer-events: none; display: none; }
+  .tut.show { display: block; }
+  .tut p { position: absolute; left: 0; right: 0; top: 34%; margin: 0; text-align: center; font-size: 20px; color: #fff;
+           text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 10px rgba(0,0,0,.4); }
+  .tut .hand { position: absolute; top: 18%; left: 50%; font-size: 44px; animation: swipe 2.2s ease-in-out infinite; }
+  @keyframes swipe { 0%, 100% { transform: translateX(-90px); } 50% { transform: translateX(60px); } 85% { transform: translateX(-90px) translateY(10px); } }
 </style>
 </head>
 <body>
@@ -161,24 +259,35 @@
 
 <div class="wrap">
   <header>
-    <div class="sign"><h1>동물 합치기</h1><small>같은 동물끼리 콩!</small></div>
-    <div class="card"><span>점수</span><b id="score">0</b></div>
-    <div class="card"><span>최고</span><b id="best">0</b></div>
+    <button class="icon-btn" id="pauseBtn" aria-label="일시정지"><i></i><i></i></button>
+    <div class="score-box"><b id="score">0</b><small>최고 <span id="best">0</span></small></div>
     <div class="card pouch" id="chargeCard"><span>주머니</span><b id="charges">100</b><em id="chargeTimer">가득</em></div>
   </header>
 
   <div class="stage" id="stage">
     <canvas id="cv"></canvas>
     <div class="overlay" id="overlay"></div>
+    <div class="discover" id="discover"></div>
+    <div class="tut" id="tut"><div class="hand">👆</div><p>좌우로 끌다가 손을 떼면 떨어져요</p></div>
   </div>
 
   <div class="chain" id="chain"></div>
 
-  <div class="controls">
-    <button id="bookBtn">도감</button>
-    <button id="newBtn" class="primary">새 게임</button>
+</div>
+
+<div class="screen" id="title">
+  <div class="stars" id="stars"></div>
+  <div class="moon"></div>
+  <div class="parade" id="parade"></div>
+  <h1 class="logo">동물 합치기</h1>
+  <div class="logo-sub">같은 동물끼리 콩! 합쳐서 달토끼를 만나요</div>
+  <div class="pills"><span class="pill">🏆 최고 <b id="tBest">0</b></span><span class="pill">👜 주머니 <b id="tCharges">100</b></span></div>
+  <div class="menu">
+    <button class="primary big" id="startBtn">시작하기</button>
+    <div class="row"><button id="tBook">도감</button><button id="tRank">랭킹</button><button id="tSet">설정</button></div>
   </div>
 </div>
+<div class="modal" id="modal"></div>
 <div class="toast" id="toast"></div>
 
 <script src="lib/matter.min.js"></script>
@@ -893,6 +1002,7 @@
   let discovered = +localStorage.getItem('dango3_discovered') || 1;
   let cur, aimX = W / 2, canDrop = true, over = false, dangerTime = 0, now = 0;
   let paused = false, shake = 0;
+  let combo = 0, lastMergeAt = -9, mergesCount = 0, maxCombo = 0, dropsCount = 0, bestAtStart = best;
 
   function randLevel() {
     const x = Math.random();
@@ -942,23 +1052,28 @@
       const vel = { x: (a.velocity.x + b.velocity.x) / 4, y: (a.velocity.y + b.velocity.y) / 4 - 1.5 };
       removePiece(a); removePiece(b);
       burst(mx, my, DANGO[a.lv].shade, DANGO[a.lv].s);
+      combo = now - lastMergeAt < 1.2 ? combo + 1 : 1;
+      lastMergeAt = now; mergesCount++; maxCombo = Math.max(maxCombo, combo);
+      const bonusOf = p => combo >= 2 ? Math.round(p * .1 * (combo - 1)) : 0;
+      if (combo >= 2) texts.push({ x: mx, y: my - 30, text: '콤보 x' + combo, life: 1, combo: true });
+      sfx.merge(a.lv, combo);
       if (a.lv === MAX) {
-        addScore(MAX_BONUS, mx, my);
+        addScore(MAX_BONUS + bonusOf(MAX_BONUS), mx, my);
         toast('🐰 달토끼 두 마리! 보너스 +' + MAX_BONUS);
         shake = .4;
       } else {
         const lv = a.lv + 1;
         addPiece(lv, mx, my, vel, true);
-        addScore(DANGO[lv].pts, mx, my);
+        addScore(DANGO[lv].pts + bonusOf(DANGO[lv].pts), mx, my);
         if (lv >= MAX - 3) shake = .15 + (lv - MAX + 3) * .07;
         if (lv > discovered) {
           discovered = lv;
           localStorage.setItem('dango3_discovered', discovered);
-          toast('✨ 새 친구 발견! ' + DANGO[lv].name);
+          showDiscover(lv);
           renderChain(lv);
         }
       }
-      if (navigator.vibrate) navigator.vibrate(a.lv >= 9 ? 25 : 10);
+      vib(a.lv >= 9 ? 25 : 10);
     }
     if (mergeQueue.length) pieces = pieces.filter(p => !p.gone);
     mergeQueue = [];
@@ -1095,13 +1210,75 @@
     for (const t of texts) {
       t.y -= 45 * dt; t.life -= dt * 1.1;
       ctx.globalAlpha = Math.max(0, Math.min(1, t.life * 2));
+      ctx.font = t.combo ? '20px Jua, sans-serif' : '24px Jua, sans-serif';
       ctx.lineWidth = 5; ctx.strokeStyle = '#fffaf0'; ctx.strokeText(t.text, t.x, t.y);
-      ctx.fillStyle = '#d0506a'; ctx.fillText(t.text, t.x, t.y);
+      ctx.fillStyle = t.combo ? '#e08a1e' : '#d0506a'; ctx.fillText(t.text, t.x, t.y);
     }
     texts = texts.filter(t => t.life > 0);
     ctx.globalAlpha = 1;
     ctx.restore();
   }
+
+  // ================= 설정 · 소리 · 진동 =================
+  const SET = Object.assign({ sfx: true, bgm: true, vib: true }, JSON.parse(localStorage.getItem('dango3_settings') || '{}'));
+  const saveSet = () => localStorage.setItem('dango3_settings', JSON.stringify(SET));
+  function vib(ms) { if (SET.vib && navigator.vibrate) navigator.vibrate(ms); }
+
+  let ac = null, master = null, bgmGain = null, bgmTimer = null, bgmStep = 0, bgmNext = 0;
+  function audio() {
+    if (!ac) {
+      try {
+        ac = new (window.AudioContext || window.webkitAudioContext)();
+        master = ac.createGain(); master.gain.value = .9; master.connect(ac.destination);
+        bgmGain = ac.createGain(); bgmGain.gain.value = SET.bgm ? .5 : 0; bgmGain.connect(master);
+      } catch (e) { ac = null; }
+    }
+    if (ac && ac.state === 'suspended' && !document.hidden) ac.resume();
+    return ac;
+  }
+  function tone(f, dur, o = {}) {
+    if (!ac) return;
+    const t0 = ac.currentTime + (o.delay || 0), osc = ac.createOscillator(), g = ac.createGain();
+    osc.type = o.type || 'sine'; osc.frequency.setValueAtTime(f, t0);
+    if (o.slide) osc.frequency.exponentialRampToValueAtTime(f * o.slide, t0 + dur);
+    g.gain.setValueAtTime(.0001, t0); g.gain.linearRampToValueAtTime(o.vol || .15, t0 + .012);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    osc.connect(g).connect(o.dest || master); osc.start(t0); osc.stop(t0 + dur + .03);
+  }
+  const PENTA = [0, 2, 4, 7, 9];
+  const noteF = i => 261.63 * Math.pow(2, (Math.floor(i / 5) * 12 + PENTA[((i % 5) + 5) % 5]) / 12);
+  const sfx = {
+    on() { return SET.sfx && audio(); },
+    drop() { if (sfx.on()) tone(560, .13, { vol: .12, slide: .5 }); },
+    merge(lv, c) {
+      if (!sfx.on()) return;
+      const f = noteF(Math.max(2, 13 - lv) + Math.min(6, c - 1));
+      tone(f, .2, { type: 'triangle', vol: .16, slide: 1.45 });
+      tone(f * 2, .12, { vol: .05, delay: .03 });
+      if (lv >= 8) tone(120, .3, { vol: .22, slide: .55 });
+    },
+    discover() { if (sfx.on()) [5, 7, 8, 10].forEach((n, i) => tone(noteF(n), .35, { type: 'triangle', vol: .12, delay: i * .09 })); },
+    over() { if (sfx.on()) [8, 7, 5, 3].forEach((n, i) => tone(noteF(n), .45, { type: 'triangle', vol: .12, delay: i * .16 })); },
+    record() { if (sfx.on()) [5, 7, 8, 10, 12].forEach((n, i) => tone(noteF(n), i === 4 ? .7 : .2, { type: 'triangle', vol: .13, delay: i * .1 })); },
+    click() { if (sfx.on()) tone(900, .05, { type: 'square', vol: .035 }); },
+  };
+  // 잔잔한 오르골 배경음악
+  const MEL = [7, 9, 10, 9, 7, -1, 5, -1, 6, 7, 9, 7, 6, -1, -1, -1, 7, 9, 10, 12, 11, -1, 9, -1, 7, 6, 5, 6, 7, -1, -1, -1];
+  const BASS = [0, 4, 3, 0];
+  const BEAT = .3;
+  function bgmTick() {
+    if (!ac || ac.state !== 'running') return;
+    if (bgmNext < ac.currentTime) bgmNext = ac.currentTime + .05;
+    while (bgmNext < ac.currentTime + .4) {
+      const d = bgmNext - ac.currentTime, n = MEL[bgmStep % MEL.length];
+      if (n >= 0) tone(noteF(n), 1.1, { type: 'triangle', vol: .06, delay: d, dest: bgmGain });
+      if (bgmStep % 8 === 0) tone(noteF(BASS[(bgmStep / 8 | 0) % BASS.length]) / 2, 2.2, { vol: .05, delay: d, dest: bgmGain });
+      bgmStep++; bgmNext += BEAT;
+    }
+  }
+  function startBgm() { if (audio() && !bgmTimer) bgmTimer = setInterval(bgmTick, 120); }
+  function applyBgm() { if (bgmGain) bgmGain.gain.setTargetAtTime(SET.bgm ? .5 : 0, ac.currentTime, .1); }
+  document.addEventListener('click', e => { if (e.target.closest('button')) sfx.click(); });
 
   // ================= 게임 진행 =================
   let acc = 0, last = 0;
@@ -1140,6 +1317,11 @@
       return;
     }
     addPiece(cur, clampAim(aimX, cur), holdY(cur));
+    sfx.drop(); dropsCount++;
+    if ($('tut').classList.contains('show')) {
+      $('tut').classList.remove('show'); localStorage.setItem('dango3_tut', '1');
+      setTimeout(() => toast('같은 동물끼리 닿으면 합쳐져요!'), 900);
+    }
     canDrop = false;
     setTimeout(() => { cur = randLevel(); canDrop = true; }, 550);
   }
@@ -1188,29 +1370,58 @@
     for (const b of pieces) Composite.remove(engine.world, b);
     pieces = []; fx = []; rings = []; texts = []; mergeQueue = [];
     score = 0; over = false; dangerTime = 0; canDrop = true; paused = false; shake = 0;
+    combo = 0; lastMergeAt = -9; mergesCount = 0; maxCombo = 0; dropsCount = 0; bestAtStart = best;
     cur = randLevel();
-    hideOverlay(); updateUI(); renderChain();
+    closeModal(); updateUI(); renderChain();
+    if (!localStorage.getItem('dango3_tut')) $('tut').classList.add('show');
   }
 
   function gameOver() {
-    over = true;
+    over = true; $('tut').classList.remove('show');
+    sfx.over(); vib([30, 40, 30]);
     const top = Math.max(...pieces.map(b => b.lv), 1);
-    const isBest = score >= best && score > 0;
-    showOverlay(`
+    const isBest = score > bestAtStart && score > 0;
+    openModal(`
       <h3>넘쳤어요!</h3>
-      <img src="${ICON[top]}" width="90" height="90">
+      <img class="result-ico" src="${ICON[top]}" width="88" height="88">
       <p>이번 판 최고 · <b>${DANGO[top].name}</b></p>
-      <p class="big">${score.toLocaleString()}</p>
-      <p>${isBest ? '🎉 최고 기록 달성!' : '최고 기록 ' + best.toLocaleString()}</p>
-      <div class="row"><button class="primary" id="againBtn">다시 하기</button></div>`);
-    document.getElementById('againBtn').onclick = newGame;
+      <p class="big" id="countUp">0</p>
+      ${isBest ? '<div class="ribbon">🎉 최고 기록!</div>' : `<p>최고 기록 ${best.toLocaleString()}</p>`}
+      <div class="stats">
+        <div><span>합친 횟수</span><b>${mergesCount}</b></div>
+        <div><span>최대 콤보</span><b>${maxCombo}</b></div>
+        <div><span>떨어뜨림</span><b>${dropsCount}</b></div>
+      </div>
+      <div class="menu">
+        <button class="primary big" id="againBtn">다시 하기</button>
+        <div class="row"><button id="homeBtn">처음 화면</button><button id="shareBtn">자랑하기</button></div>
+      </div>`);
+    const el = $('countUp'), target = score, t0 = performance.now();
+    (function step(t) {
+      const k = Math.max(0, Math.min(1, (t - t0) / 900));
+      el.textContent = Math.round(target * (1 - Math.pow(1 - k, 3))).toLocaleString();
+      if (k < 1 && el.isConnected) requestAnimationFrame(step);
+    })(t0);
+    if (isBest) setTimeout(() => sfx.record(), 800);
+    $('againBtn').onclick = newGame;
+    $('homeBtn').onclick = () => { closeModal(); showTitle(); };
+    $('shareBtn').onclick = () => shareScore(target);
+  }
+  function shareScore(sc) {
+    const text = `동물 합치기에서 ${sc.toLocaleString()}점! 같이 해요 🐰`;
+    const url = location.href.split('?')[0];
+    if (navigator.share) navigator.share({ title: '동물 합치기', text, url }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text + ' ' + url).then(() => toast('복사했어요! 친구에게 붙여넣기 하세요'));
   }
 
   // ================= 화면 =================
   const $ = id => document.getElementById(id);
   const overlay = $('overlay');
+  let lastShown = -1;
   function updateUI() {
     $('score').textContent = score.toLocaleString();
+    if (score > lastShown && lastShown >= 0) { const e = $('score'); e.classList.add('bump'); setTimeout(() => e.classList.remove('bump'), 120); }
+    lastShown = score;
     if (score > best) { best = score; localStorage.setItem('dango3_best', best); }
     $('best').textContent = best.toLocaleString();
   }
@@ -1219,10 +1430,72 @@
       `<img src="${ICON[i + 1]}" class="${i + 1 > discovered ? 'lock' : ''} ${i + 1 === hit ? 'hit' : ''}" alt="">`).join('');
     if (hit) setTimeout(() => { const el = $('chain').children[hit - 1]; if (el) el.classList.remove('hit'); }, 600);
   }
-  function showOverlay(html) { overlay.innerHTML = `<div class="paper">${html}</div>`; overlay.classList.add('show'); }
-  function hideOverlay() { overlay.classList.remove('show'); }
+  const modal = $('modal');
+  function openModal(html) { modal.innerHTML = `<div class="paper">${html}</div>`; modal.classList.add('show'); }
+  function closeModal() { modal.classList.remove('show'); }
+  const uiBlocked = () => modal.classList.contains('show') || $('title').classList.contains('show');
 
-  function showBook() {
+  // 새 친구 발견 카드
+  function showDiscover(lv) {
+    const el = $('discover');
+    el.innerHTML = `<small>✨ 새 친구 발견!</small><img src="${ICON[lv]}" alt=""><b>${DANGO[lv].name}</b>`;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    sfx.discover(); vib([15, 30, 15]);
+  }
+
+  // 일시정지 메뉴
+  function pauseMenu() {
+    if (over) return;
+    paused = true;
+    openModal(`<h3>잠깐 쉬어요</h3>
+      <div class="menu">
+        <button class="primary big" id="resumeBtn">계속하기</button>
+        <div class="row"><button id="restartBtn">다시 하기</button><button id="pBook">도감</button></div>
+        <div class="row"><button id="pSet">설정</button><button id="pHome">처음 화면</button></div>
+      </div>`);
+    $('resumeBtn').onclick = () => { closeModal(); paused = false; };
+    $('restartBtn').onclick = newGame;
+    $('pBook').onclick = () => showBook(pauseMenu);
+    $('pSet').onclick = () => showSettings(pauseMenu);
+    $('pHome').onclick = () => { closeModal(); showTitle(); };
+  }
+
+  // 설정
+  function showSettings(back) {
+    const row = (k, label) => `<div class="opt ${SET[k] ? 'on' : ''}" data-k="${k}"><span>${label}</span><div class="sw"></div></div>`;
+    openModal(`<h3>설정</h3>
+      ${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
+      <div class="menu"><button class="primary" id="setClose">닫기</button></div>
+      <div class="ver">동물 합치기 v1.0</div>`);
+    modal.querySelectorAll('.opt').forEach(el => el.onclick = () => {
+      const k = el.dataset.k; SET[k] = !SET[k]; saveSet();
+      el.classList.toggle('on', SET[k]);
+      if (k === 'bgm') { if (SET.bgm) startBgm(); applyBgm(); }
+      if (k === 'vib') vib(20);
+      sfx.click();
+    });
+    $('setClose').onclick = back || closeModal;
+  }
+
+  // 타이틀 화면
+  function showTitle() {
+    paused = true;
+    refill();
+    $('tBest').textContent = best.toLocaleString();
+    $('tCharges').textContent = charges;
+    $('startBtn').textContent = pieces.length && !over ? '이어하기' : '시작하기';
+    $('title').classList.add('show');
+  }
+  (function buildTitle() {
+    const lvs = [1, 4, 7, 11, 14], sizes = [46, 56, 66, 78, 92];
+    $('parade').innerHTML = lvs.map((lv, i) =>
+      `<img src="${ICON[lv]}" width="${sizes[i]}" height="${sizes[i]}" style="animation-delay:${-i * .3}s" alt="">`).join('');
+    let st = '';
+    for (let i = 0; i < 34; i++) st += `<i style="left:${Math.random() * 100}%;top:${Math.random() * 55}%;animation-delay:${-Math.random() * 2.4}s;transform:scale(${.5 + Math.random()})"></i>`;
+    $('stars').innerHTML = st;
+  })();
+
+  function showBook(back) {
     let rows = '';
     for (let lv = 1; lv <= MAX; lv++) {
       const open = lv <= discovered;
@@ -1234,10 +1507,9 @@
         <span class="name">${open ? DANGO[lv].name : '???'}</span>
         <span class="pts">+${(lv === MAX ? MAX_BONUS : DANGO[nextLv].pts).toLocaleString()}</span></div>`;
     }
-    showOverlay(`<h3>도감 (${discovered}/${MAX})</h3><div class="book">${rows}</div>
+    openModal(`<h3>도감 (${discovered}/${MAX})</h3><div class="book">${rows}</div>
       <div class="row"><button id="closeBtn">닫기</button></div>`);
-    $('closeBtn').onclick = () => { hideOverlay(); paused = false; };
-    paused = true;
+    $('closeBtn').onclick = back || closeModal;
   }
 
   let toastTimer;
@@ -1270,11 +1542,11 @@
   };
   let aiming = false;
   stage.addEventListener('pointerdown', e => {
-    if (overlay.classList.contains('show')) return;
+    if (uiBlocked() || paused) return;
     aiming = true; aimX = toGameX(e.clientX);
   });
   window.addEventListener('pointermove', e => {
-    if (overlay.classList.contains('show')) return;
+    if (uiBlocked()) return;
     if (aiming || e.pointerType === 'mouse') aimX = toGameX(e.clientX);
   });
   window.addEventListener('pointerup', e => {
@@ -1285,15 +1557,30 @@
   document.addEventListener('keydown', e => {
     if (e.key === 'ArrowLeft') aimX = Math.max(0, aimX - 15);
     else if (e.key === 'ArrowRight') aimX = Math.min(W, aimX + 15);
-    else if (e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); drop(); }
+    else if (e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); if (!uiBlocked()) drop(); }
+    else if (e.key === 'Escape' && !uiBlocked()) pauseMenu();
   });
 
-  $('newBtn').onclick = newGame;
-  $('bookBtn').onclick = () => { if (!over) showBook(); };
+  $('pauseBtn').onclick = pauseMenu;
+  $('startBtn').onclick = () => {
+    audio(); if (SET.bgm) startBgm();
+    $('title').classList.remove('show');
+    if (over || !pieces.length) newGame(); else paused = false;
+  };
+  $('tBook').onclick = () => showBook();
+  $('tSet').onclick = () => showSettings();
+  $('tRank').onclick = () => toast('랭킹은 곧 열려요!');
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (ac) ac.suspend();
+      if (!over && !uiBlocked()) pauseMenu();
+    } else if (ac && (SET.bgm || SET.sfx)) ac.resume();
+  });
 
   resize();
   refill(); updateCharges();
   newGame();
+  showTitle();
   requestAnimationFrame(loop);
 })();
 </script>
