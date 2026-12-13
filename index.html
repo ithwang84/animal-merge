@@ -278,7 +278,7 @@
   <header>
     <button class="icon-btn" id="pauseBtn" aria-label="일시정지"><i></i><i></i></button>
     <div class="score-box"><b id="score">0</b><small>최고 <span id="best">0</span></small></div>
-    <div class="card pouch" id="chargeCard"><span>주머니</span><b id="charges">100</b><em id="chargeTimer">가득</em></div>
+    <div class="card pouch" id="chargeCard"><span>주머니</span><b id="charges">300</b><em id="chargeTimer">가득</em></div>
   </header>
 
   <div class="stage" id="stage">
@@ -304,7 +304,7 @@
   <div class="parade" id="parade"></div>
   <h1 class="logo">몽글몽글<br><span>동물원</span></h1>
   <div class="logo-sub">같은 동물끼리 콩! 합쳐서 달토끼를 만나요</div>
-  <div class="pills"><span class="pill">🏆 최고 <b id="tBest">0</b></span><span class="pill">👜 주머니 <b id="tCharges">100</b></span></div>
+  <div class="pills"><span class="pill">🏆 최고 <b id="tBest">0</b></span><span class="pill">👜 주머니 <b id="tCharges">300</b></span></div>
   <div class="menu">
     <button class="primary big" id="startBtn">시작하기</button>
     <div class="row"><button id="tBook">도감</button><button id="tRank">랭킹</button><button id="tSet">설정</button></div>
@@ -1078,9 +1078,9 @@
       const vel = { x: (a.velocity.x + b.velocity.x) / 4, y: (a.velocity.y + b.velocity.y) / 4 - 1.5 };
       removePiece(a); removePiece(b);
       burst(mx, my, DANGO[a.lv].shade, DANGO[a.lv].s);
-      combo = now - lastMergeAt < 1.2 ? combo + 1 : 1;
+      combo++;                               // 한 번 떨어뜨려서 연달아 합쳐진 횟수 (연쇄)
       lastMergeAt = now; mergesCount++; maxCombo = Math.max(maxCombo, combo);
-      const bonusOf = p => combo >= 2 ? Math.round(p * .1 * (combo - 1)) : 0;
+      const bonusOf = p => combo >= 2 ? Math.round(p * .1 * Math.min(5, combo - 1)) : 0;   // 최대 +50%
       if (combo >= 2) texts.push({ x: mx, y: my - 30, text: '콤보 x' + combo, life: 1, combo: true });
       sfx.merge(a.lv, combo);
       if (a.lv === MAX) {
@@ -1418,7 +1418,7 @@
       return;
     }
     addPiece(cur, clampAim(aimX, cur), holdY(cur));
-    sfx.drop(); dropsCount++;
+    sfx.drop(); dropsCount++; combo = 0;
     if ($('tut').classList.contains('show')) {
       $('tut').classList.remove('show'); localStorage.setItem('dango3_tut', '1');
       setTimeout(() => toast('같은 동물끼리 닿으면 합쳐져요!'), 900);
@@ -1428,7 +1428,7 @@
   }
 
   // ================= 경단 주머니 (횟수 제한 + 시간 충전) =================
-  const CHARGE_MAX = 100;              // 최대 보관 횟수
+  const CHARGE_MAX = 300;              // 최대 보관 횟수
   const REFILL_AMOUNT = 10;            // 한 번에 충전되는 횟수
   const REFILL_MS = 5 * 60 * 1000;     // 충전 간격 (5분)
   let charges = +(localStorage.getItem('dango3_charges') ?? CHARGE_MAX);
@@ -1573,12 +1573,12 @@
     const row = (k, label) => `<div class="opt ${SET[k] ? 'on' : ''}" data-k="${k}"><span>${label}</span><div class="sw"></div></div>`;
     openModal(`<h3>설정</h3>
       ${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
-      <div class="menu"><button id="fillBtn">🧪 주머니 100개로 채우기 (테스트용)</button>
+      <div class="menu"><button id="fillBtn">🧪 주머니 가득 채우기 (테스트용)</button>
         <button class="primary" id="setClose">닫기</button></div>
       <div class="ver">몽글몽글 동물원 v1.0</div>`);
     $('fillBtn').onclick = () => {          // [테스트용] 출시 전에 지우기
       charges = CHARGE_MAX; refillAt = Date.now(); saveCharges(); updateCharges();
-      $('tCharges').textContent = charges; toast('주머니를 100개로 채웠어요');
+      $('tCharges').textContent = charges; toast('주머니를 ' + CHARGE_MAX + '개로 채웠어요');
     };
     modal.querySelectorAll('.opt').forEach(el => el.onclick = () => {
       const k = el.dataset.k; SET[k] = !SET[k]; saveSet();
