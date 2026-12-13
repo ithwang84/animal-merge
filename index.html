@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#2b2036">
-<title>동물 합치기</title>
+<title>몽글몽글 동물원</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
@@ -188,6 +188,7 @@
   @keyframes twinkle { 50% { opacity: .2; } }
   .logo { margin: 0; font-weight: 400; font-size: clamp(44px, 13vw, 60px); line-height: 1; color: #fff3dc;
           text-shadow: 0 4px 0 var(--pink-dark), 0 8px 0 rgba(0,0,0,.25); letter-spacing: 2px; }
+  .logo span { font-size: .78em; color: #ffd6e0; }
   .logo-sub { color: #f3d9c0; font-size: 17px; margin-top: -4px; }
   .parade { display: flex; justify-content: center; align-items: flex-end; gap: 2px; height: 104px; }
   .parade img { animation: bob 1.6s ease-in-out infinite; filter: drop-shadow(0 4px 4px rgba(0,0,0,.3)); }
@@ -279,7 +280,7 @@
   <div class="stars" id="stars"></div>
   <div class="moon"></div>
   <div class="parade" id="parade"></div>
-  <h1 class="logo">동물 합치기</h1>
+  <h1 class="logo">몽글몽글<br><span>동물원</span></h1>
   <div class="logo-sub">같은 동물끼리 콩! 합쳐서 달토끼를 만나요</div>
   <div class="pills"><span class="pill">🏆 최고 <b id="tBest">0</b></span><span class="pill">👜 주머니 <b id="tCharges">100</b></span></div>
   <div class="menu">
@@ -1408,9 +1409,9 @@
     $('shareBtn').onclick = () => shareScore(target);
   }
   function shareScore(sc) {
-    const text = `동물 합치기에서 ${sc.toLocaleString()}점! 같이 해요 🐰`;
+    const text = `몽글몽글 동물원에서 ${sc.toLocaleString()}점! 같이 해요 🐰`;
     const url = location.href.split('?')[0];
-    if (navigator.share) navigator.share({ title: '동물 합치기', text, url }).catch(() => {});
+    if (navigator.share) navigator.share({ title: '몽글몽글 동물원', text, url }).catch(() => {});
     else if (navigator.clipboard) navigator.clipboard.writeText(text + ' ' + url).then(() => toast('복사했어요! 친구에게 붙여넣기 하세요'));
   }
 
@@ -1466,7 +1467,7 @@
     openModal(`<h3>설정</h3>
       ${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
       <div class="menu"><button class="primary" id="setClose">닫기</button></div>
-      <div class="ver">동물 합치기 v1.0</div>`);
+      <div class="ver">몽글몽글 동물원 v1.0</div>`);
     modal.querySelectorAll('.opt').forEach(el => el.onclick = () => {
       const k = el.dataset.k; SET[k] = !SET[k]; saveSet();
       el.classList.toggle('on', SET[k]);
