@@ -1334,6 +1334,12 @@
   let charges = +(localStorage.getItem('dango3_charges') ?? CHARGE_MAX);
   let refillAt = +localStorage.getItem('dango3_refillAt') || Date.now();   // 충전 시간 계산 기준
   if (!isFinite(charges)) charges = CHARGE_MAX;
+  // [테스트용] 주소 뒤에 ?refill 을 붙여 열면 주머니를 가득 채움 (배포 전에 지우기)
+  if (new URLSearchParams(location.search).has('refill')) {
+    charges = CHARGE_MAX; refillAt = Date.now();
+    localStorage.setItem('dango3_charges', charges); localStorage.setItem('dango3_refillAt', refillAt);
+    history.replaceState(null, '', location.pathname);
+  }
 
   function saveCharges() {
     localStorage.setItem('dango3_charges', charges);
