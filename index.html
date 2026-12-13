@@ -49,7 +49,7 @@
 
   .wrap {
     position: relative; z-index: 1;
-    width: min(calc(100vw - 20px), 440px, calc((100dvh - 160px) * 0.6667 + 24px));
+    width: min(calc(100vw - 20px), 440px, calc((100dvh - 222px) * 0.6667 + 24px));
     display: flex; flex-direction: column; gap: 9px; padding-top: 10px;
   }
 
@@ -253,6 +253,22 @@
            text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 10px rgba(0,0,0,.4); }
   .tut .hand { position: absolute; top: 18%; left: 50%; font-size: 44px; animation: swipe 2.2s ease-in-out infinite; }
   @keyframes swipe { 0%, 100% { transform: translateX(-90px); } 50% { transform: translateX(60px); } 85% { transform: translateX(-90px) translateY(10px); } }
+
+  /* ---------- 아이템 ---------- */
+  .items { display: flex; gap: 8px; }
+  .item {
+    flex: 1; position: relative; padding: 5px 0 8px; font-size: 13px; line-height: 1.1;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  .item .ic { font-size: 23px; line-height: 1; }
+  .item .n {
+    position: absolute; top: -7px; right: -3px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px;
+    background: var(--pink); color: #fff; font-size: 14px; line-height: 22px; box-shadow: 0 2px 0 var(--pink-dark);
+  }
+  .item.zero { opacity: .45; }
+  .item.zero .n { background: #9a8a7a; box-shadow: none; }
+  .item.active { background: var(--pink); box-shadow: inset 0 -4px 0 var(--pink-dark), 0 0 0 3px #fff3dc; }
+  .item.gain { animation: pop .5s both; }
 </style>
 </head>
 <body>
@@ -272,6 +288,12 @@
     <div class="tut" id="tut"><div class="hand">👆</div><p>좌우로 끌다가 손을 떼면 떨어져요</p></div>
   </div>
 
+  <div class="items" id="items">
+    <button class="item" data-k="hammer"><span class="ic">🔨</span>뿅망치<b class="n">1</b></button>
+    <button class="item" data-k="swap"><span class="ic">🎲</span>바꾸기<b class="n">1</b></button>
+    <button class="item" data-k="shake"><span class="ic">🌀</span>흔들기<b class="n">1</b></button>
+    <button class="item" data-k="clean"><span class="ic">🧹</span>청소<b class="n">1</b></button>
+  </div>
   <div class="chain" id="chain"></div>
 
 </div>
@@ -1003,6 +1025,9 @@
   let discovered = +localStorage.getItem('dango3_discovered') || 1;
   let cur, aimX = W / 2, canDrop = true, over = false, dangerTime = 0, now = 0;
   let paused = false, shake = 0;
+  const ITEM_NAMES = { hammer: '뿅망치', swap: '바꾸기', shake: '흔들기', clean: '청소' };
+  const ITEM_START = { hammer: 1, swap: 1, shake: 1, clean: 1 };
+  let items = { ...ITEM_START }, targeting = false, nextItemAt = 1000, itemGifts = 0, itemsUsed = 0;
   let combo = 0, lastMergeAt = -9, mergesCount = 0, maxCombo = 0, dropsCount = 0, bestAtStart = best;
 
   function randLevel() {
@@ -1094,6 +1119,7 @@
   function addScore(p, x, y) {
     score += p;
     if (p) texts.push({ x, y, text: '+' + p, life: 1 });
+    while (score >= nextItemAt) { nextItemAt += 1500 + 500 * itemGifts++; giveItem(); }
     updateUI();
   }
 
@@ -1165,7 +1191,7 @@
     ctx.restore();
 
     // 들고 있는 경단 + 조준선
-    if (!over && canDrop) {
+    if (!over && canDrop && !targeting) {
       const x = clampAim(aimX, cur), y = holdY(cur) + Math.sin(now * 4) * 2;
       ctx.save();
       ctx.strokeStyle = 'rgba(160,110,70,.35)'; ctx.lineWidth = 2; ctx.setLineDash([4, 6]);
@@ -1217,6 +1243,15 @@
     }
     texts = texts.filter(t => t.life > 0);
     ctx.globalAlpha = 1;
+    if (targeting) {                        // 뿅망치: 없앨 동물 고르기
+      ctx.fillStyle = 'rgba(40,25,50,.25)'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#ff6b8a'; ctx.lineWidth = 3; ctx.setLineDash([8, 6]); ctx.lineDashOffset = -now * 30;
+      for (const b of pieces) { const h = headPos(b); ctx.beginPath(); ctx.arc(h.x, h.y, DANGO[b.lv].s + 4, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.setLineDash([]);
+      ctx.font = '24px Jua, sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 6; ctx.strokeStyle = '#fffaf0'; ctx.strokeText('🔨 없앨 동물을 콕!', W / 2, 40);
+      ctx.fillStyle = '#d0506a'; ctx.fillText('🔨 없앨 동물을 콕!', W / 2, 40);
+    }
     ctx.restore();
   }
 
@@ -1262,6 +1297,8 @@
     over() { if (sfx.on()) [8, 7, 5, 3].forEach((n, i) => tone(noteF(n), .45, { type: 'triangle', vol: .12, delay: i * .16 })); },
     record() { if (sfx.on()) [5, 7, 8, 10, 12].forEach((n, i) => tone(noteF(n), i === 4 ? .7 : .2, { type: 'triangle', vol: .13, delay: i * .1 })); },
     click() { if (sfx.on()) tone(900, .05, { type: 'square', vol: .035 }); },
+    item() { if (sfx.on()) { tone(300, .18, { type: 'square', vol: .06, slide: 2.4 }); tone(noteF(10), .25, { type: 'triangle', vol: .1, delay: .08 }); } },
+    gift() { if (sfx.on()) [7, 10, 12].forEach((n, i) => tone(noteF(n), .25, { type: 'triangle', vol: .11, delay: i * .07 })); },
   };
   // 잔잔한 오르골 배경음악
   const MEL = [7, 9, 10, 9, 7, -1, 5, -1, 6, 7, 9, 7, 6, -1, -1, -1, 7, 9, 10, 12, 11, -1, 9, -1, 7, 6, 5, 6, 7, -1, -1, -1];
@@ -1280,6 +1317,69 @@
   function startBgm() { if (audio() && !bgmTimer) bgmTimer = setInterval(bgmTick, 120); }
   function applyBgm() { if (bgmGain) bgmGain.gain.setTargetAtTime(SET.bgm ? .5 : 0, ac.currentTime, .1); }
   document.addEventListener('click', e => { if (e.target.closest('button')) sfx.click(); });
+
+
+  // ================= 아이템 =================
+  function renderItems(gainKey) {
+    document.querySelectorAll('.item').forEach(el => {
+      const k = el.dataset.k;
+      el.querySelector('.n').textContent = items[k];
+      el.classList.toggle('zero', items[k] <= 0);
+      el.classList.toggle('active', k === 'hammer' && targeting);
+      if (k === gainKey) { el.classList.remove('gain'); void el.offsetWidth; el.classList.add('gain'); }
+    });
+  }
+  function giveItem() {
+    const keys = Object.keys(ITEM_NAMES), k = keys[Math.floor(Math.random() * keys.length)];
+    items[k]++;
+    toast('🎁 아이템 획득! ' + ITEM_NAMES[k]);
+    sfx.gift(); renderItems(k);
+  }
+  function popPiece(b) {
+    const h = headPos(b);
+    removePiece(b);
+    burst(h.x, h.y, DANGO[b.lv].shade, DANGO[b.lv].s);
+  }
+  function useItem(k) {
+    if (over || paused || uiBlocked()) return;
+    if (k === 'hammer' && targeting) { targeting = false; renderItems(); return; }   // 다시 누르면 취소
+    if (items[k] <= 0) { toast(ITEM_NAMES[k] + '이(가) 없어요 · 점수를 올리면 받아요'); return; }
+    if (k === 'hammer') {
+      if (!pieces.length) { toast('없앨 동물이 없어요'); return; }
+      targeting = true; aiming = false; renderItems(); return;
+    }
+    if (k === 'swap') {
+      let n; do { n = randLevel(); } while (n === cur);
+      cur = n; texts.push({ x: clampAim(aimX, cur), y: holdY(cur) + 10, text: '바꿈!', life: 1, combo: true });
+    } else if (k === 'shake') {
+      if (!pieces.length) { toast('흔들 동물이 없어요'); return; }
+      for (const b of pieces) Body.setVelocity(b, { x: (Math.random() - .5) * 9, y: -4 - Math.random() * 5 });
+      shake = .45; dangerTime = 0;
+    } else if (k === 'clean') {
+      const small = pieces.filter(b => b.lv <= 2);
+      if (!small.length) { toast('치울 작은 동물이 없어요'); return; }
+      small.forEach(popPiece);
+      pieces = pieces.filter(p => !p.gone);
+      shake = .2;
+    }
+    items[k]--; itemsUsed++;
+    sfx.item(); vib(20); renderItems();
+  }
+  function hammerAt(clientX, clientY) {
+    const rect = cv.getBoundingClientRect();
+    const x = (clientX - rect.left) / rect.width * W, y = (clientY - rect.top) / rect.height * H;
+    let hit = null, bestD = Infinity;
+    for (const b of pieces) {
+      const h = headPos(b), d = Math.hypot(h.x - x, h.y - y);
+      if (d < DANGO[b.lv].s * 1.15 + 8 && d < bestD) { bestD = d; hit = b; }
+    }
+    if (!hit) { toast('동물을 콕 눌러 주세요'); return; }
+    popPiece(hit);
+    pieces = pieces.filter(p => !p.gone);
+    targeting = false; items.hammer--; itemsUsed++; dangerTime = 0;
+    shake = .25; sfx.item(); vib(25); renderItems();
+  }
+  document.querySelectorAll('.item').forEach(el => el.addEventListener('click', () => useItem(el.dataset.k)));
 
   // ================= 게임 진행 =================
   let acc = 0, last = 0;
@@ -1312,7 +1412,7 @@
   function clampAim(x, lv) { return Math.min(W - HALF_W[lv], Math.max(HALF_W[lv], x)); }
 
   function drop() {
-    if (!canDrop || over || paused) return;
+    if (!canDrop || over || paused || targeting) return;
     if (!useCharge()) {
       toast('주머니가 비었어요 · ' + fmtTime(msToNext()) + ' 뒤 +' + REFILL_AMOUNT);
       return;
@@ -1378,13 +1478,14 @@
     pieces = []; fx = []; rings = []; texts = []; mergeQueue = [];
     score = 0; over = false; dangerTime = 0; canDrop = true; paused = false; shake = 0;
     combo = 0; lastMergeAt = -9; mergesCount = 0; maxCombo = 0; dropsCount = 0; bestAtStart = best;
+    items = { ...ITEM_START }; targeting = false; nextItemAt = 1000; itemGifts = 0; itemsUsed = 0; renderItems();
     cur = randLevel();
     closeModal(); updateUI(); renderChain();
     if (!localStorage.getItem('dango3_tut')) $('tut').classList.add('show');
   }
 
   function gameOver() {
-    over = true; $('tut').classList.remove('show');
+    over = true; targeting = false; renderItems(); $('tut').classList.remove('show');
     sfx.over(); vib([30, 40, 30]);
     const top = Math.max(...pieces.map(b => b.lv), 1);
     const isBest = score > bestAtStart && score > 0;
@@ -1555,6 +1656,7 @@
   let aiming = false;
   stage.addEventListener('pointerdown', e => {
     if (uiBlocked() || paused) return;
+    if (targeting) { hammerAt(e.clientX, e.clientY); return; }
     aiming = true; aimX = toGameX(e.clientX);
   });
   window.addEventListener('pointermove', e => {
