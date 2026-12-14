@@ -534,9 +534,12 @@ function collectTouches() {
     if (!f) continue;
     const o = f === c.bi ? c.bj : c.bi, P = plushes.find(q => q.body === o);
     if (!P) continue;
+    // 손가락 안쪽으로 감싼 것만 셈: 도형 중심이 집게 안쪽에 있고, 손가락이 도형보다 바깥에 있어야 함
+    const op = o.position, dO = Math.hypot(op.x - claw.x, op.z - claw.z), dF = Math.hypot(f.position.x - claw.x, f.position.z - claw.z);
+    if (dO > (.06 + .16 * Math.sin(claw.open)) * CS || dF < dO) continue;
     if (!touches.has(P)) touches.set(P, new Set());
     touches.get(P).add(f.fi);
-    if (touches.get(P).size >= 2) claw.grip = true;   // 두 손가락 이상 닿으면 더 안 오므림
+    if (touches.get(P).size >= 2 && claw.phaseT > .2) claw.grip = true;   // 두 손가락 이상으로 감싸면 더 안 오므림
   }
 }
 function tryGrab() {
@@ -546,6 +549,7 @@ function tryGrab() {
   const bp = best.body.position, dh = Math.hypot(bp.x - claw.x, bp.z - claw.z);
   const cf = Math.max(0, 1 - dh / (.15 * CS)) * (n / 3);           // 가운데 + 손가락 많이 닿을수록 1
   const p = STRENGTH * (n >= 2 ? .45 + .55 * cf : .12) * best.grip * (BALL_TEST ? 1 : 1.1 - best.lv * .025);
+  if (location.search.includes('auto')) console.warn('GRAB n=' + n + ' dh=' + dh.toFixed(3) + ' p=' + p.toFixed(2) + ' open=' + claw.open.toFixed(2) + ' dy=' + (bp.y - claw.y).toFixed(2));
   if (Math.random() < p) return { P: best, cf };
   // 실패: 살짝 들썩
   best.body.wakeUp();
@@ -579,14 +583,14 @@ function stepClaw(dt) {
       if (claw.phaseT > .75 || (claw.grip && claw.phaseT > .45)) {
         sfx.grab(); vib(20);
         const g = tryGrab(); if (g) attach(g); else claw.loosen = true;   // 못 잡으면 올라가며 힘이 풀림
-        claw.state = 'lift'; setGuide(claw.held ? '잡았다…!' : '아까워요…');
+        claw.state = 'lift'; setGuide('올라가요…');
       }
       break;
     case 'lift':
       claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
       if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);   // 손가락이 벌어져서 끼어 있던 게 빠짐
       slipCheck(dt);
-      if (claw.y >= CLAW_TOP) { claw.state = 'return'; camMode = 'front'; }
+      if (claw.y >= CLAW_TOP) { claw.state = 'return'; camMode = 'front'; setGuide(claw.held ? '잡았다…!' : '아까워요…'); }
       break;
     case 'return': {
       if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);
