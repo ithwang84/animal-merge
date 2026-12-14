@@ -131,7 +131,7 @@ const FOOT = { r: .05, x: 0, y: -.08, z: 0 };   // 발 쪽 받침 (바닥에 파
 // ================= 기계 크기 (미터) =================
 const MW = 2.0, MD = 1.6, MH = 2.2;             // 안쪽 폭 / 깊이 / 높이
 const HOLE = { x0: -1.0, x1: -0.42, z0: 0.22, z1: 0.8 };   // 앞쪽 왼편 배출구
-const HOME = { x: -0.71, z: 0.51 };              // 집게 시작 위치 (배출구 위)
+const HOME = { x: -0.77, z: 0.57 };              // 집게 시작·놓는 위치 (칸막이 안쪽 구멍 한가운데)
 const CLAW_TOP = 1.85;
 const GUARD_H = .9;                              // 배출구 아크릴 칸막이 높이
 const CS = 1.5;                                  // 집게 크기 배율 (공룡 인형 크기에 맞춤)
@@ -312,11 +312,12 @@ function fingerAngle(F) {
 }
 // 모터: 목표 각도(claw.open)로 가려고 하되, 힘은 상태별 최대치까지만
 function driveFingers() {
-  const st = claw.state, f = st === 'close' ? CLOSE_F : st === 'lift' || st === 'return' ? HOLD_F : st === 'lower' ? LOWER_F : OPEN_F;
+  const st = claw.state, f = st === 'close' ? CLOSE_F : gripping() ? HOLD_F : st === 'lower' ? LOWER_F : OPEN_F;
+  const vmax = st === 'drop' ? 2.5 : 6;              // 놓을 땐 천천히 벌림 (인형을 튕겨내지 않게)
   for (const F of fingerJ) {
     F.ang = fingerAngle(F);
     F.h.setMotorMaxForce(f);
-    F.h.setMotorSpeed(Math.max(-6, Math.min(6, -8 * (claw.open - F.ang))));
+    F.h.setMotorSpeed(Math.max(-vmax, Math.min(vmax, -8 * (claw.open - F.ang))));
   }
 }
 // 처음 자리: 머리 자세 기준으로 손가락을 놓음
@@ -329,13 +330,18 @@ function placeFingers() {
     F.b.velocity.set(0, 0, 0); F.b.angularVelocity.set(0, 0, 0);
   }
 }
-// cannon-es는 마찰 한도를 '무게'로만 계산함 → 손가락-물건 마찰은 '집게가 누르는 힘'에 비례하게 바꿔 줌
+// 집게가 쥐고 있는 중인지 (오므리기·들기·옮기기·놓기 전 잠깐 멈춤)
+const DROP_WAIT = .5;
+const gripping = () => ['close', 'lift', 'return'].includes(claw.state) || (claw.state === 'drop' && claw.phaseT < DROP_WAIT);
+// cannon-es는 마찰 한도를 '무게'로만 계산함 → 쥐고 있을 때만 손가락-인형 마찰을 '집게가 누르는 힘'에 비례하게 바꿔 줌
+// (벌릴 때까지 바꾸면 쥐지도 않았는데 인형이 손가락에 들러붙음 / 벽·바닥까지 바꾸면 손가락이 벽에 붙음)
 {
   const solve0 = world.solver.solve.bind(world.solver);
   world.solver.solve = (dt, w) => {
+    if (!gripping()) return solve0(dt, w);
     const grip = .6 * fingerJ[0].h.motorEquation.maxForce / (.25 * CS);
     for (const fe of w.frictionEquations) {
-      if ((fe.bi.fi !== undefined) === (fe.bj.fi !== undefined)) continue;
+      if ((fe.bi.fi !== undefined) === (fe.bj.fi !== undefined) || fe.bi.mass === 0 || fe.bj.mass === 0) continue;
       fe.maxForce = grip; fe.minForce = -grip;
     }
     return solve0(dt, w);
@@ -384,7 +390,7 @@ function swing(dt, accX, accZ) {
   }
   claw.L = L;
   if (!isFinite(claw.ax + claw.az + claw.wx + claw.wz)) claw.ax = claw.az = claw.wx = claw.wz = 0;
-  const damp = claw.state === 'close' ? 6 : claw.state === 'lower' ? .8 : .35;
+  const damp = claw.state === 'close' ? 6 : claw.state === 'drop' ? 3 : claw.state === 'lower' ? .8 : .35;
   for (const k of ['x', 'z']) {
     const a = k === 'x' ? 'ax' : 'az', w = k === 'x' ? 'wx' : 'wz', acc = k === 'x' ? accX : accZ;
     claw[w] += (-(G / L) * Math.sin(claw[a]) - (acc / L) * Math.cos(claw[a]) - damp * claw[w]) * dt;
@@ -639,9 +645,14 @@ function stepClaw(dt) {
       else { const v = Math.min(.45, d * 1.5) / Math.max(d, 1e-6); tvx = dx * v; tvz = dz * v; }
       break;
     }
-    case 'drop':
-      claw.phaseT += dt; claw.open = .6;
-      if (claw.phaseT > 1.4) {
+    case 'drop':                                   // 도착 → 잠깐 멈춰 흔들림을 가라앉힌 뒤 천천히 벌림
+      claw.phaseT += dt; claw.open = claw.phaseT < DROP_WAIT ? .02 : .7;
+      if (claw.phaseT > DROP_WAIT + .8 && carried()) {       // 아직 손가락에 걸려 있으면 더 크게 벌림
+        claw.open = 1.2;
+        if (claw.phaseT > DROP_WAIT + 1.3) for (const F of fingerJ) F.b.collisionFilterMask = 0;   // 그래도 걸려 있으면 손가락 사이로 빠지게
+      }
+      if (claw.phaseT > DROP_WAIT + 1.8) {
+        for (const F of fingerJ) F.b.collisionFilterMask = 1;
         claw.state = 'idle'; claw.open = .15; playEnd = performance.now();
         if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
         if (plushes.length < 30) stock(6, true);
@@ -660,8 +671,9 @@ function checkWins() {
     if (location.search.includes('auto') && !isFinite(p.x + p.y + p.z)) console.warn('NAN', P.lv, claw.state);
     if (location.search.includes('auto') && !P.seen && p.x < HOLE.x1 && p.z > HOLE.z0) { P.seen = 1; console.warn('ENTER', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2), P.body.velocity.y.toFixed(2)); }
     if (p.y < -.15 && location.search.includes('auto')) console.warn('FALL', P.lv, claw.state, p.x.toFixed(2), p.z.toFixed(2), (performance.now() - startAt).toFixed(0));
-    const inHole = p.x < HOLE.x1 - .1 && p.z > HOLE.z0 + .1;   // 실제로 뚫린 칸 (두꺼운 칸막이 안쪽)
+    const inHole = p.x < HOLE.x1 + .02 && p.z > HOLE.z0 - .02;   // 배출구 구멍 전체 (바닥 아래에선 칸막이 밑까지 뚫려 있음)
     if (p.y < -.02 && !inHole) {                   // 배출구 아닌 곳에서 바닥 밑으로 파고들면 더미 위로 되돌림
+      if (AUTO) console.warn('RESCUE', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2));
       P.body.position.set(Math.min(.8, Math.max(-.2, p.x)), 1.3, Math.min(.55, Math.max(-.55, p.z)));
       P.body.velocity.set(0, 0, 0); P.body.angularVelocity.set(0, 0, 0); P.body.wakeUp();
     }
