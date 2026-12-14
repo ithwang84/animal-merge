@@ -133,6 +133,7 @@ const MW = 2.0, MD = 1.6, MH = 2.2;             // 안쪽 폭 / 깊이 / 높이
 const HOLE = { x0: -1.0, x1: -0.42, z0: 0.22, z1: 0.8 };   // 앞쪽 왼편 배출구
 const HOME = { x: -0.71, z: 0.51 };              // 집게 시작 위치 (배출구 위)
 const CLAW_TOP = 1.85;
+const GUARD_H = .6;                              // 배출구 아크릴 칸막이 높이
 const CS = 1.5;                                  // 집게 크기 배율 (큰 도형용)
 const SPEED = 0.55;                              // 집게 이동 속도 (m/s)
 const STRENGTH = 0.78;                           // 집게 힘 (잡을 확률에 곱함)
@@ -157,6 +158,7 @@ const inner = new THREE.PointLight(0xffe2f0, 1.2, 4); inner.position.set(0, 2.05
 
 // ================= 물리 =================
 const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
+world.solver.iterations = 20;                    // 많이 쌓여도 서로 덜 파고들게
 world.allowSleep = true;
 world.broadphase = new CANNON.SAPBroadphase(world);
 const matPlush = new CANNON.Material('plush'), matHard = new CANNON.Material('hard');
@@ -199,13 +201,15 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
   addFloor(-MW / 2, HOLE.x1, -MD / 2, HOLE.z0);
   // 배출구 투명 칸막이
   const acryl = new THREE.MeshPhysicalMaterial({ color: 0xcfeaff, transparent: true, opacity: .35, roughness: .05, metalness: 0 });
-  const guardH = .42;
-  const g1 = new THREE.Mesh(new THREE.BoxGeometry(.02, guardH, HOLE.z1 - HOLE.z0), acryl);
-  g1.position.set(HOLE.x1, guardH / 2, (HOLE.z0 + HOLE.z1) / 2); scene.add(g1);
-  staticBox(.03, guardH, HOLE.z1 - HOLE.z0, HOLE.x1, guardH / 2, (HOLE.z0 + HOLE.z1) / 2);
-  const g2 = new THREE.Mesh(new THREE.BoxGeometry(HOLE.x1 - HOLE.x0, guardH, .02), acryl);
-  g2.position.set((HOLE.x0 + HOLE.x1) / 2, guardH / 2, HOLE.z0); scene.add(g2);
-  staticBox(HOLE.x1 - HOLE.x0, guardH, .03, (HOLE.x0 + HOLE.x1) / 2, guardH / 2, HOLE.z0);
+  const guardH = GUARD_H;
+  // 칸막이: 보이는 판은 4cm, 물리 판정은 배출구 쪽으로 12cm 두께 (눌려서 뚫고 들어오지 않게)
+  const GT = .12, zc = (HOLE.z0 + HOLE.z1) / 2, zl = HOLE.z1 - HOLE.z0;
+  const g1 = new THREE.Mesh(new THREE.BoxGeometry(.04, guardH, zl), acryl);
+  g1.position.set(HOLE.x1 - .02, guardH / 2, zc); scene.add(g1);
+  staticBox(GT, guardH, zl + .02, HOLE.x1 - GT / 2, guardH / 2, zc + .01);
+  const g2 = new THREE.Mesh(new THREE.BoxGeometry(HOLE.x1 - HOLE.x0, guardH, .04), acryl);
+  g2.position.set((HOLE.x0 + HOLE.x1) / 2, guardH / 2, HOLE.z0 + .02); scene.add(g2);
+  staticBox(HOLE.x1 - HOLE.x0 + .02, guardH, GT, (HOLE.x0 + HOLE.x1) / 2 + .01, guardH / 2, HOLE.z0 + GT / 2);
   // 배출구 안쪽 (어두운 구멍)
   const hole = new THREE.Mesh(new THREE.BoxGeometry(HOLE.x1 - HOLE.x0, .5, HOLE.z1 - HOLE.z0), std(0x3a2a3a, { side: THREE.BackSide }));
   hole.position.set((HOLE.x0 + HOLE.x1) / 2, -.25, (HOLE.z0 + HOLE.z1) / 2); scene.add(hole);
@@ -516,8 +520,11 @@ function beginDrop() {
   const res = new CANNON.RaycastResult();
   world.raycastClosest(new CANNON.Vec3(claw.x, CLAW_TOP, claw.z), new CANNON.Vec3(claw.x, -1, claw.z), { skipBackfaces: true, collisionFilterMask: 1 }, res);
   const hitY = res.hasHit ? res.hitPointWorld.y : 0;
-  dropTarget = Math.max(.27 * CS, hitY + .12 * CS);          // 손가락 끝이 물건 허리쯤까지 내려가게
-  claw.open = .75; claw.grip = false; touches.clear();
+  dropTarget = Math.max(.27 * CS, hitY + .12 * CS);
+  // 벌어진 손가락이 칸막이에 걸리는 자리면 칸막이 위에서 멈춤 (손가락이 칸막이를 통과해 밀어 넣지 않게)
+  const span = .2 * CS;
+  if (claw.x - span < HOLE.x1 + .02 && claw.z + span > HOLE.z0 - .02) dropTarget = Math.max(dropTarget, GUARD_H + .26 * CS);          // 손가락 끝이 물건 허리쯤까지 내려가게
+  claw.open = .75; claw.grip = false; claw.loosen = false; touches.clear();
 }
 // 손가락이 어떤 공/인형에 닿았는지 (물리 접촉) 모으기
 const touches = new Map();
@@ -571,16 +578,18 @@ function stepClaw(dt) {
       if (!claw.grip) claw.open = Math.max(.08, claw.open - dt * 1.4);
       if (claw.phaseT > .75 || (claw.grip && claw.phaseT > .45)) {
         sfx.grab(); vib(20);
-        const g = tryGrab(); if (g) attach(g);
+        const g = tryGrab(); if (g) attach(g); else claw.loosen = true;   // 못 잡으면 올라가며 힘이 풀림
         claw.state = 'lift'; setGuide(claw.held ? '잡았다…!' : '아까워요…');
       }
       break;
     case 'lift':
       claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
+      if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);   // 손가락이 벌어져서 끼어 있던 게 빠짐
       slipCheck(dt);
       if (claw.y >= CLAW_TOP) { claw.state = 'return'; camMode = 'front'; }
       break;
     case 'return': {
+      if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);
       const dx = HOME.x - claw.x, dz = HOME.z - claw.z, d = Math.hypot(dx, dz);
       if (d < .01) { claw.x = HOME.x; claw.z = HOME.z; claw.state = 'drop'; claw.phaseT = 0; }
       else { const m = Math.min(d, SPEED * 1.2 * dt); claw.x += dx / d * m; claw.z += dz / d * m; }
@@ -602,12 +611,13 @@ function stepClaw(dt) {
 function slipCheck(dt) {
   if (!claw.held) return;
   const rate = (.1 + .5 * (1 - claw.cf)) / claw.held.grip + (BALL_TEST ? 0 : claw.held.lv * .01);   // 초당 미끄러질 확률
-  if (Math.random() < rate * dt) { release(); setGuide('앗, 놓쳤어요!'); vib(30); }
+  if (Math.random() < rate * dt) { release(); claw.loosen = true; setGuide('앗, 놓쳤어요!'); vib(30); }
 }
 let pendingWin = false, startAt = performance.now();
 function checkWins() {
   for (const P of [...plushes]) {
     const p = P.body.position;
+    if (location.search.includes('auto') && !P.seen && p.x < HOLE.x1 && p.z > HOLE.z0) { P.seen = 1; console.warn('ENTER', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2), P.body.velocity.y.toFixed(2)); }
     if (p.y < -.15) { if (performance.now() - startAt < 5000) removePlush(P); else win(P); }   // 처음 자리 잡는 동안 빠진 건 치움                  // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
     else if (p.y < -2 || Math.abs(p.x) > 1.3 || Math.abs(p.z) > 1.1) { console.warn('lost', P.lv, p.x, p.y, p.z); removePlush(P); }          // 혹시 밖으로 빠지면 정리
   }
