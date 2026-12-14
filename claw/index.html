@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#2b2036">
-<title>몽글몽글 인형뽑기</title>
+<title>버추얼 인형뽑기</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
@@ -89,7 +89,7 @@
 <div class="app">
   <div class="hud">
     <div class="chip"><span>코인</span><b id="coins">30</b><em id="coinTimer">가득</em></div>
-    <div class="title">몽글몽글 인형뽑기</div>
+    <div class="title">버추얼 인형뽑기</div>
     <div class="chip"><span>뽑은 인형</span><b id="got">0</b></div>
   </div>
   <div class="main">
@@ -116,20 +116,24 @@ import * as CANNON from 'cannon-es';
 const { DANGO, MAX, PARTS, drawPiece } = window.CHARS;
 const $ = id => document.getElementById(id);
 
-// ================= 공 모형 테스트 (나중에 곰돌이·큰 토끼·공룡 인형으로 교체) =================
+// ================= 도형 테스트 (나중에 곰돌이·큰 토끼·공룡 인형으로 교체) =================
 const BALL_TEST = true;
-const BALLS = [null,
-  { name: '분홍 공', color: '#ff9db5', r: .10 }, { name: '노랑 공', color: '#ffd66b', r: .11 },
-  { name: '하늘 공', color: '#8fd0ff', r: .12 }, { name: '연두 공', color: '#a6e38a', r: .105 },
-  { name: '보라 공', color: '#c3a6ff', r: .115 }, { name: '주황 공', color: '#ffb27a', r: .13 }];
-const KMAX = BALL_TEST ? BALLS.length - 1 : MAX;
-const kindName = lv => BALL_TEST ? BALLS[lv].name : DANGO[lv].name + ' 인형';
+const SHAPES = [null,
+  { name: '공', type: 'ball', r: .13, mass: .3, grip: .9 },
+  { name: '정육면체', type: 'box', w: .22, h: .22, d: .22, mass: .35, grip: 1 },
+  { name: '직사각형', type: 'box', w: .34, h: .15, d: .2, mass: .35, grip: .85 },
+  { name: '원통', type: 'cyl', r: .11, h: .27, mass: .3, grip: .95 },
+  { name: '원뿔', type: 'cone', r: .15, h: .28, mass: .28, grip: .7 }];
+const COLORS = ['#ff9db5', '#ffd66b', '#8fd0ff', '#a6e38a', '#c3a6ff', '#ffb27a', '#7fe0d0'];
+const KMAX = BALL_TEST ? SHAPES.length - 1 : MAX;
+const kindName = lv => BALL_TEST ? SHAPES[lv].name : DANGO[lv].name + ' 인형';
 
 // ================= 기계 크기 (미터) =================
 const MW = 2.0, MD = 1.6, MH = 2.2;             // 안쪽 폭 / 깊이 / 높이
-const HOLE = { x0: -1.0, x1: -0.5, z0: 0.3, z1: 0.8 };   // 앞쪽 왼편 배출구
-const HOME = { x: -0.75, z: 0.55 };              // 집게 시작 위치 (배출구 위)
-const CLAW_TOP = 1.9;
+const HOLE = { x0: -1.0, x1: -0.42, z0: 0.22, z1: 0.8 };   // 앞쪽 왼편 배출구
+const HOME = { x: -0.71, z: 0.51 };              // 집게 시작 위치 (배출구 위)
+const CLAW_TOP = 1.85;
+const CS = 1.5;                                  // 집게 크기 배율 (큰 도형용)
 const SPEED = 0.55;                              // 집게 이동 속도 (m/s)
 const STRENGTH = 0.78;                           // 집게 힘 (잡을 확률에 곱함)
 
@@ -189,13 +193,13 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
   const addFloor = (x0, x1, z0, z1) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, .04, z1 - z0), floorMat);
     m.position.set((x0 + x1) / 2, -.02, (z0 + z1) / 2); m.receiveShadow = true; scene.add(m);
-    staticBox(x1 - x0, .2, z1 - z0, (x0 + x1) / 2, -.1, (z0 + z1) / 2);
+    staticBox(x1 - x0, 1, z1 - z0, (x0 + x1) / 2, -.5, (z0 + z1) / 2);   // 두꺼운 바닥 (뚫림 방지)
   };
   addFloor(HOLE.x1, MW / 2, -MD / 2, MD / 2);
   addFloor(-MW / 2, HOLE.x1, -MD / 2, HOLE.z0);
   // 배출구 투명 칸막이
   const acryl = new THREE.MeshPhysicalMaterial({ color: 0xcfeaff, transparent: true, opacity: .35, roughness: .05, metalness: 0 });
-  const guardH = .28;
+  const guardH = .42;
   const g1 = new THREE.Mesh(new THREE.BoxGeometry(.02, guardH, HOLE.z1 - HOLE.z0), acryl);
   g1.position.set(HOLE.x1, guardH / 2, (HOLE.z0 + HOLE.z1) / 2); scene.add(g1);
   staticBox(.03, guardH, HOLE.z1 - HOLE.z0, HOLE.x1, guardH / 2, (HOLE.z0 + HOLE.z1) / 2);
@@ -206,10 +210,10 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
   const hole = new THREE.Mesh(new THREE.BoxGeometry(HOLE.x1 - HOLE.x0, .5, HOLE.z1 - HOLE.z0), std(0x3a2a3a, { side: THREE.BackSide }));
   hole.position.set((HOLE.x0 + HOLE.x1) / 2, -.25, (HOLE.z0 + HOLE.z1) / 2); scene.add(hole);
   // 벽 (물리) — 앞은 유리
-  staticBox(.6, MH * 2, MD + 1, -MW / 2 - .3, MH, 0);      // 두껍게 (뚫고 나가지 않게)
-  staticBox(.6, MH * 2, MD + 1, MW / 2 + .3, MH, 0);
-  staticBox(MW + 1, MH * 2, .6, 0, MH, -MD / 2 - .3);
-  staticBox(MW + 1, MH * 2, .6, 0, MH, MD / 2 + .3);
+  staticBox(1.2, MH * 3, MD + 2, -MW / 2 - .6, MH, 0);      // 두껍게 (뚫고 나가지 않게)
+  staticBox(1.2, MH * 3, MD + 2, MW / 2 + .6, MH, 0);
+  staticBox(MW + 2, MH * 3, 1.2, 0, MH, -MD / 2 - .6);
+  staticBox(MW + 2, MH * 3, 1.2, 0, MH, MD / 2 + .6);
   staticBox(MW + 1, .4, MD + 1, 0, 2.35, 0);                   // 천장 (튕겨 나가지 않게)
   // 뒷벽 그림
   const backTex = canvasTex(512, 512, (g, w, h) => {
@@ -244,8 +248,8 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
     g.fillStyle = '#ffeaf1'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#ef7f9a'; g.fillRect(0, h - 18, w, 18);
     g.font = '110px Jua, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.lineWidth = 14; g.strokeStyle = '#fff'; g.strokeText('몽글몽글 인형뽑기', w / 2, h / 2 - 6);
-    g.fillStyle = '#c95a76'; g.fillText('몽글몽글 인형뽑기', w / 2, h / 2 - 6);
+    g.lineWidth = 14; g.strokeStyle = '#fff'; g.strokeText('버추얼 인형뽑기', w / 2, h / 2 - 6);
+    g.fillStyle = '#c95a76'; g.fillText('버추얼 인형뽑기', w / 2, h / 2 - 6);
   });
   const top = new THREE.Mesh(new THREE.BoxGeometry(MW + .3, .42, MD + .3), [frameMat, frameMat, frameMat2, frameMat, std(0xffffff, { map: signTex }), frameMat]);
   top.position.set(0, MH + .21, 0); scene.add(top);
@@ -256,7 +260,7 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
 
 // ================= 집게 =================
 const claw = { x: HOME.x, z: HOME.z, y: CLAW_TOP, open: .15, state: 'idle', held: null, cf: 0, phaseT: 0 };
-const clawG = new THREE.Group(); scene.add(clawG);
+const clawG = new THREE.Group(); clawG.scale.setScalar(CS); scene.add(clawG);
 const gold = std(0xf2c14e, { metalness: .75, roughness: .28 });
 const silver = std(0xdfe3ea, { metalness: .8, roughness: .25 });
 const bridge = new THREE.Mesh(new THREE.BoxGeometry(.06, .05, MD - .1), silver); scene.add(bridge);
@@ -276,7 +280,7 @@ for (let i = 0; i < 3; i++) {
   // 손가락 충돌점 (물리): 가운데 · 마디 · 끝
   const mid = new THREE.Object3D(); mid.position.set(0, -.08, 0); hinge.add(mid);
   const end = new THREE.Object3D(); end.position.set(-.05, -.083, 0); tipG.add(end);
-  fingerBody(mid, .018, i); fingerBody(tipG, .018, i); fingerBody(end, .02, i);
+  fingerBody(mid, .018 * CS, i); fingerBody(tipG, .018 * CS, i); fingerBody(end, .02 * CS, i);
 }
 function fingerBody(obj, r, fi) {
   const b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: matHard, shape: new CANNON.Sphere(r),
@@ -297,8 +301,8 @@ function updateClawVisual() {
   for (const h of fingers) h.rotation.z = claw.open;       // 바깥으로 벌어짐
   bridge.position.set(claw.x, 2.06, 0);
   carriage.position.set(claw.x, 2.06, claw.z);
-  const len = 2.06 - claw.y - .06;
-  cable.scale.y = Math.max(.01, len); cable.position.set(claw.x, claw.y + .06 + len / 2, claw.z);
+  const len = 2.06 - claw.y - .06 * CS;
+  cable.scale.y = Math.max(.01, len); cable.position.set(claw.x, claw.y + .06 * CS + len / 2, claw.z);
 }
 
 // ================= 인형 =================
@@ -317,22 +321,33 @@ function silhouette(parts, n = 72) {
   }
   return pts;
 }
-const plushCache = {};
+const plushCache = {}, colorMats = {};
+let patTex = null;
+function colorMat(c) {
+  if (!patTex) patTex = canvasTex(256, 128, (g, w, h) => {   // 흰 바탕 줄무늬 → 색을 곱해서 씀
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(0, h * .44, w, h * .12);
+    g.beginPath(); g.arc(w * .25, h * .25, 10, 0, Math.PI * 2); g.arc(w * .75, h * .75, 10, 0, Math.PI * 2); g.fill();
+  });
+  return colorMats[c] || (colorMats[c] = std(c, { map: patTex, roughness: .7 }));
+}
 function plushAsset(lv) {
   if (plushCache[lv]) return plushCache[lv];
   if (BALL_TEST) {
-    const B = BALLS[lv];
-    const tex = canvasTex(256, 128, (g, w, h) => {      // 줄무늬로 굴러가는 게 보이게
-      g.fillStyle = B.color; g.fillRect(0, 0, w, h);
-      g.fillStyle = 'rgba(255,255,255,.75)'; g.fillRect(0, h * .44, w, h * .12);
-      g.beginPath(); g.arc(w * .25, h * .25, 10, 0, Math.PI * 2); g.arc(w * .75, h * .75, 10, 0, Math.PI * 2); g.fill();
-    });
+    const S = SHAPES[lv];
+    let geo, R;
+    if (S.type === 'ball') { geo = new THREE.SphereGeometry(S.r, 32, 20); R = S.r; }
+    else if (S.type === 'box') { geo = new THREE.BoxGeometry(S.w, S.h, S.d); R = Math.max(S.w, S.h, S.d) / 2; }
+    else if (S.type === 'cyl') { geo = new THREE.CylinderGeometry(S.r, S.r, S.h, 24); R = Math.max(S.r, S.h / 2); }
+    else { geo = new THREE.ConeGeometry(S.r, S.h, 24); geo.translate(0, -S.h * .25, 0); R = Math.max(S.r, S.h / 2); }  // 무게중심 맞춤
     const icon = document.createElement('canvas'); icon.width = icon.height = 96;
-    { const g = icon.getContext('2d'), gr = g.createRadialGradient(36, 34, 6, 48, 48, 44);
-      gr.addColorStop(0, '#fff'); gr.addColorStop(.25, B.color); gr.addColorStop(1, B.color);
-      g.fillStyle = gr; g.beginPath(); g.arc(48, 48, 42, 0, Math.PI * 2); g.fill(); }
-    return (plushCache[lv] = { geo: new THREE.SphereGeometry(B.r, 32, 20), mats: std(0xffffff, { map: tex, roughness: .7 }),
-      R: B.r, ball: true, icon: icon.toDataURL() });
+    { const g = icon.getContext('2d'); g.fillStyle = COLORS[lv % COLORS.length]; g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath();
+      if (S.type === 'ball') g.arc(48, 48, 38, 0, Math.PI * 2);
+      else if (S.type === 'box') { const w = S.w / .34 * 76, h = S.h / .34 * 76; g.rect(48 - w / 2, 48 - h / 2, w, h); }
+      else if (S.type === 'cyl') { g.ellipse(48, 22, 26, 9, 0, Math.PI, 0); g.lineTo(74, 74); g.ellipse(48, 74, 26, 9, 0, 0, Math.PI); g.closePath(); }
+      else { g.moveTo(48, 12); g.lineTo(80, 78); g.ellipse(48, 78, 32, 9, 0, 0, Math.PI); g.closePath(); }
+      g.fill(); g.stroke(); }
+    return (plushCache[lv] = { geo, R, S, shape: true, icon: icon.toDataURL() });
   }
   const d = DANGO[lv], s = d.s;
   const R = .11 + .006 * (lv - 1);                 // 머리 반지름 (m)
@@ -359,10 +374,18 @@ function plushAsset(lv) {
 }
 function addPlush(lv, x, y, z) {
   const A = plushAsset(lv);
-  const mesh = new THREE.Mesh(A.geo, A.mats); mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
-  const body = new CANNON.Body({ mass: .25 + lv * .01, material: matPlush, linearDamping: .15, angularDamping: .35, sleepSpeedLimit: .08 });
+  const mass = A.shape ? A.S.mass : .25 + lv * .01;
+  const mesh = new THREE.Mesh(A.geo, A.shape ? colorMat(COLORS[Math.floor(Math.random() * COLORS.length)]) : A.mats);
+  mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+  const body = new CANNON.Body({ mass, material: matPlush, linearDamping: .15, angularDamping: .35, sleepSpeedLimit: .08 });
   const q = new CANNON.Quaternion(); q.setFromEuler(Math.PI / 2, 0, 0);   // 원기둥 축을 z로
-  if (A.ball) body.addShape(new CANNON.Sphere(A.R));
+  if (A.shape) {
+    const S = A.S;
+    if (S.type === 'ball') body.addShape(new CANNON.Sphere(S.r));
+    else if (S.type === 'box') body.addShape(new CANNON.Box(new CANNON.Vec3(S.w / 2, S.h / 2, S.d / 2)));
+    else if (S.type === 'cyl') body.addShape(new CANNON.Cylinder(S.r, S.r, S.h, 12));
+    else body.addShape(new CANNON.Cylinder(S.r * .12, S.r, S.h, 12), new CANNON.Vec3(0, -S.h * .25, 0));
+  }
   else for (const [i, p] of A.parts.entries()) {
     if (i === 0) body.addShape(new CANNON.Cylinder(p.r, p.r, A.depth, 12), new CANNON.Vec3(p.x, p.y, 0), q);
     else body.addShape(new CANNON.Sphere(Math.min(p.r, A.depth / 2)), new CANNON.Vec3(p.x, p.y, 0));
@@ -370,7 +393,7 @@ function addPlush(lv, x, y, z) {
   body.position.set(x, y, z);
   body.quaternion.setFromEuler(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
   world.addBody(body);
-  const P = { lv, mesh, body, R: A.R };
+  const P = { lv, mesh, body, R: A.R, mass, grip: A.shape ? A.S.grip : 1 };
   plushes.push(P);
   return P;
 }
@@ -387,12 +410,15 @@ function randomLv() {
   return 1;
 }
 function stock(n, fromTop) {
-  if (fromTop) { for (let i = 0; i < n; i++) addPlush(randomLv(), -.3 + Math.random() * 1.1, 1.6 + i * .3, -.55 + Math.random() * 1.1); return; }
+  if (fromTop) { for (let i = 0; i < n; i++) addPlush(randomLv(), -.25 + Math.random() * 1.05, 1.5 + (i % 2) * .3, -.55 + Math.random() * 1.1); return; }
   // 처음엔 칸에 맞춰 겹치지 않게 배치
   const slots = [];
-  for (let x = -.3; x <= .81; x += .28) for (let z = -.58; z <= .59; z += .28) slots.push([x, z]);
-  slots.sort(() => Math.random() - .5);
-  for (let i = 0; i < n; i++) { const [x, z] = slots[i % slots.length]; addPlush(randomLv(), x, .15 + Math.floor(i / slots.length) * .3, z); }
+  for (let x = -.12; x <= .81; x += .31) for (let z = -.56; z <= .57; z += .37) slots.push([x, z]);   // 4×4 칸
+  for (let i = 0; i < n; i++) {
+    if (i % slots.length === 0) slots.sort(() => Math.random() - .5);
+    const [x, z] = slots[i % slots.length];
+    addPlush(randomLv(), x + (Math.random() - .5) * .04, .2 + Math.floor(i / slots.length) * .38, z + (Math.random() - .5) * .04);
+  }
 }
 
 // ================= 소리 =================
@@ -423,7 +449,7 @@ const sfx = {
 const COIN_MAX = 30, COIN_REFILL = 5, COIN_MS = 5 * 60 * 1000;
 let coins = +(localStorage.getItem('claw1_coins') ?? COIN_MAX); if (!isFinite(coins)) coins = COIN_MAX;
 let coinAt = +localStorage.getItem('claw1_coinAt') || Date.now();
-const book = JSON.parse(localStorage.getItem((BALL_TEST ? 'claw1_ballbook' : 'claw1_book')) || '{}');
+const book = JSON.parse(localStorage.getItem((BALL_TEST ? 'claw1_shapebook' : 'claw1_book')) || '{}');
 const saveCoins = () => { localStorage.setItem('claw1_coins', coins); localStorage.setItem('claw1_coinAt', coinAt); };
 function refillCoins() {
   if (coins >= COIN_MAX) { coinAt = Date.now(); return; }
@@ -490,7 +516,7 @@ function beginDrop() {
   const res = new CANNON.RaycastResult();
   world.raycastClosest(new CANNON.Vec3(claw.x, CLAW_TOP, claw.z), new CANNON.Vec3(claw.x, -1, claw.z), { skipBackfaces: true, collisionFilterMask: 1 }, res);
   const hitY = res.hasHit ? res.hitPointWorld.y : 0;
-  dropTarget = Math.max(.27, hitY + .12);          // 손가락 끝이 물건 허리쯤까지 내려가게
+  dropTarget = Math.max(.27 * CS, hitY + .12 * CS);          // 손가락 끝이 물건 허리쯤까지 내려가게
   claw.open = .75; claw.grip = false; touches.clear();
 }
 // 손가락이 어떤 공/인형에 닿았는지 (물리 접촉) 모으기
@@ -511,8 +537,8 @@ function tryGrab() {
   for (const [P, s] of touches) if (plushes.includes(P) && s.size > n) { n = s.size; best = P; }
   if (!best) return null;
   const bp = best.body.position, dh = Math.hypot(bp.x - claw.x, bp.z - claw.z);
-  const cf = Math.max(0, 1 - dh / .15) * (n / 3);           // 가운데 + 손가락 많이 닿을수록 1
-  const p = STRENGTH * (n >= 2 ? .45 + .55 * cf : .12) * (BALL_TEST ? 1 : 1.1 - best.lv * .025);
+  const cf = Math.max(0, 1 - dh / (.15 * CS)) * (n / 3);           // 가운데 + 손가락 많이 닿을수록 1
+  const p = STRENGTH * (n >= 2 ? .45 + .55 * cf : .12) * best.grip * (BALL_TEST ? 1 : 1.1 - best.lv * .025);
   if (Math.random() < p) return { P: best, cf };
   // 실패: 살짝 들썩
   best.body.wakeUp();
@@ -522,10 +548,12 @@ function tryGrab() {
 function attach(g) {
   claw.held = g.P; claw.cf = g.cf;
   const b = g.P.body; b.type = CANNON.Body.KINEMATIC; b.updateMassProperties(); b.wakeUp();
+  claw.off = { x: b.position.x - claw.x, y: b.position.y - claw.y, z: b.position.z - claw.z };   // 잡힌 자리 그대로 들고 감
 }
 function release() {
   const P = claw.held; if (!P) return;
-  const b = P.body; b.type = CANNON.Body.DYNAMIC; b.mass = .25 + P.lv * .01; b.updateMassProperties(); b.wakeUp();
+  const b = P.body; b.type = CANNON.Body.DYNAMIC; b.mass = P.mass; b.updateMassProperties();
+  b.velocity.set(0, claw.state === 'lift' ? .3 : 0, 0); b.wakeUp();
   claw.held = null;
 }
 
@@ -564,8 +592,8 @@ function stepClaw(dt) {
       if (claw.phaseT > .25 && claw.held) release();
       if (claw.phaseT > 1.4) {
         claw.state = 'idle'; claw.open = .15;
-        if (!pendingWin) { sfx.miss(); setGuide('다시 도전해요! 코인을 넣어요'); }
-        if (plushes.length < 12) stock(4, true);
+        if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
+        if (plushes.length < (BALL_TEST ? 34 : 12)) stock(6, true);
         setButtons();
       }
       break;
@@ -573,21 +601,21 @@ function stepClaw(dt) {
 }
 function slipCheck(dt) {
   if (!claw.held) return;
-  const rate = .08 + .5 * (1 - claw.cf) + claw.held.lv * .01;   // 초당 미끄러질 확률
+  const rate = (.1 + .5 * (1 - claw.cf)) / claw.held.grip + (BALL_TEST ? 0 : claw.held.lv * .01);   // 초당 미끄러질 확률
   if (Math.random() < rate * dt) { release(); setGuide('앗, 놓쳤어요!'); vib(30); }
 }
-let pendingWin = false;
+let pendingWin = false, startAt = performance.now();
 function checkWins() {
   for (const P of [...plushes]) {
     const p = P.body.position;
-    if (p.y < -.12 && p.x < HOLE.x1 + .08 && p.z > HOLE.z0 - .12) { win(P); }
+    if (p.y < -.15) { if (performance.now() - startAt < 5000) removePlush(P); else win(P); }   // 처음 자리 잡는 동안 빠진 건 치움                  // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
     else if (p.y < -2 || Math.abs(p.x) > 1.3 || Math.abs(p.z) > 1.1) { console.warn('lost', P.lv, p.x, p.y, p.z); removePlush(P); }          // 혹시 밖으로 빠지면 정리
   }
 }
 function win(P) {
   removePlush(P);
   pendingWin = true;
-  book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem((BALL_TEST ? 'claw1_ballbook' : 'claw1_book'), JSON.stringify(book));
+  book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem((BALL_TEST ? 'claw1_shapebook' : 'claw1_book'), JSON.stringify(book));
   sfx.win(); vib([30, 40, 60]); updateHud();
   const first = book[P.lv] === 1;
   setTimeout(() => {
@@ -613,7 +641,7 @@ $('bookBtn').onclick = () => {
     cells += `<div class="${n ? '' : 'lock'}"><img src="${plushAsset(lv).icon}">${n ? kindName(lv).replace('장화 신은 ', '').replace(' 인형', '') : '???'}${n ? `<br><b>×${n}</b>` : ''}</div>`;
   }
   const kinds = Object.keys(book).length;
-  openModal(`<h3>${BALL_TEST ? '공 도감' : '인형 도감'} (${kinds}/${KMAX})</h3><div class="book">${cells}</div><div class="row"><button id="closeBtn">닫기</button></div>`);
+  openModal(`<h3>${BALL_TEST ? '도형 도감' : '인형 도감'} (${kinds}/${KMAX})</h3><div class="book">${cells}</div><div class="row"><button id="closeBtn">닫기</button></div>`);
   $('closeBtn').onclick = closeModal;
 };
 $('setBtn').onclick = () => {
@@ -638,15 +666,50 @@ function camDist(halfW) {                               // 기계 폭이 화면�
   const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
   return Math.max(halfW / Math.tan(hf / 2), 1.5 / Math.tan(vf / 2)) + .9;
 }
+const orbit = { yaw: 0, pitch: 0, zoom: 1, drag: false }, _sph = new THREE.Spherical();
+{
+  const pts = new Map(); let pinch0 = 0, zoom0 = 1;
+  cv.addEventListener('pointerdown', e => {
+    if (claw.state !== 'idle') return;
+    cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); orbit.drag = true;
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = orbit.zoom; }
+    if (!orbit.hinted) { orbit.hinted = true; }
+  });
+  cv.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if (!p || claw.state !== 'idle') return;
+    if (pts.size === 1) {
+      orbit.yaw = Math.max(-1.4, Math.min(1.4, orbit.yaw - (e.clientX - p.x) * .008));
+      orbit.pitch = Math.max(-.5, Math.min(.6, orbit.pitch + (e.clientY - p.y) * .006));
+    }
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; orbit.zoom = Math.max(.55, Math.min(1.3, zoom0 * pinch0 / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)))); }
+  });
+  const up = e => { pts.delete(e.pointerId); if (!pts.size) orbit.drag = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { if (claw.state === 'idle') orbit.zoom = Math.max(.55, Math.min(1.3, orbit.zoom * (1 + e.deltaY * .001))); }, { passive: true });
+}
 function updateCamera(dt) {
   camBlend += ((camMode === 'side' ? 1 : 0) - camBlend) * Math.min(1, dt * 3);
   const df = camDist(1.25), ds = camDist(1.05);
   camFront.set(0, 1.55 + df * .18, df);
   camSide.set(ds * .92, 1.5 + ds * .16, ds * .38);
   camera.position.lerpVectors(camFront, camSide, camBlend);
+  // 코인 넣기 전에는 손으로 돌려 볼 수 있음 (게임 시작하면 정면으로 돌아옴)
+  if (claw.state !== 'idle' && !orbit.drag) { orbit.yaw *= 1 - Math.min(1, dt * 4); orbit.pitch *= 1 - Math.min(1, dt * 4); orbit.zoom += (1 - orbit.zoom) * Math.min(1, dt * 4); }
+  _sph.setFromVector3(camera.position.clone().sub(look));
+  _sph.theta += orbit.yaw; _sph.phi = Math.min(1.45, Math.max(.15, _sph.phi - orbit.pitch)); _sph.radius *= orbit.zoom;
+  camera.position.setFromSpherical(_sph).add(look);
   camera.lookAt(look);
 }
 
+function limitSpeed() {                            // 너무 세게 튕기지 않게 속도 제한
+  for (const P of plushes) {
+    const v = P.body.velocity, sp = v.length();
+    if (sp > 2.5) v.scale(2.5 / sp, v);
+    const w = P.body.angularVelocity, ws = w.length();
+    if (ws > 12) w.scale(12 / ws, w);
+  }
+}
 // ================= 루프 =================
 const raf = location.search.includes('auto') ? (f => setTimeout(() => f(performance.now()), 16)) : requestAnimationFrame.bind(window);   // 자동 테스트용
 let last = performance.now();
@@ -655,14 +718,11 @@ function loop(now) {
   stepClaw(dt);
   updateClawVisual(); syncFingers(dt);
   if (claw.held) {                                 // 잡은 인형은 집게를 따라감
-    const b = claw.held.body, tx = claw.x, ty = claw.y - (BALL_TEST ? .2 : .14 + claw.held.R * .5), tz = claw.z;
+    const b = claw.held.body, tx = claw.x + claw.off.x * .97, ty = claw.y + claw.off.y, tz = claw.z + claw.off.z * .97;
     b.velocity.set((tx - b.position.x) / Math.max(dt, .016), (ty - b.position.y) / Math.max(dt, .016), (tz - b.position.z) / Math.max(dt, .016));
     b.angularVelocity.set(0, 0, 0);
   }
-  for (const P of plushes) {                       // 너무 세게 튕기지 않게 속도 제한
-    const v = P.body.velocity, sp = v.length();
-    if (sp > 2.5) v.scale(2.5 / sp, v);
-  }
+  limitSpeed();
   world.step(1 / 60, dt, 4);
   if (claw.state === 'close') collectTouches();
   checkWins();
@@ -675,11 +735,12 @@ function loop(now) {
 
 // ================= 시작 =================
 updateClawVisual(); syncFingers(0, true);
-stock(16, false);
-for (let i = 0; i < 240; i++) world.step(1 / 60);       // 미리 쌓아 두기
+stock(BALL_TEST ? 44 : 16, false);
+for (let i = 0; i < 300; i++) { limitSpeed(); world.step(1 / 60); }
+for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P);   // 쌓다가 저절로 빠진 건 치움       // 미리 쌓아 두기
 refillCoins(); updateHud(); setButtons(); resize();
-setGuide('코인 넣기를 눌러 시작해요');
-window.__claw = { claw, plushes, insertCoin, startHold, endHold, world, touches, book };   // 테스트용
+setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
+window.__claw = { claw, plushes, insertCoin, startHold, endHold, world, touches, book, orbit };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>
