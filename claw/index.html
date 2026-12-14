@@ -116,25 +116,17 @@
 <div class="modal" id="modal"></div>
 <div class="toast" id="toast"></div>
 
-<script src="chars.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-
-const { DANGO, MAX, PARTS, drawPiece } = window.CHARS;
+import { DINOS, dinoGeo, dinoMaterial, dinoIcon } from './dinos.js';
 const $ = id => document.getElementById(id);
 
-// ================= 도형 테스트 (나중에 곰돌이·큰 토끼·공룡 인형으로 교체) =================
-const BALL_TEST = true;
-const SHAPES = [null,
-  { name: '공', type: 'ball', r: .13, mass: .3, grip: .9 },
-  { name: '정육면체', type: 'box', w: .22, h: .22, d: .22, mass: .35, grip: 1 },
-  { name: '직사각형', type: 'box', w: .34, h: .15, d: .2, mass: .35, grip: .85 },
-  { name: '원통', type: 'cyl', r: .11, h: .27, mass: .3, grip: .95 },
-  { name: '원뿔', type: 'cone', r: .15, h: .28, mass: .28, grip: .7 }];
-const COLORS = ['#ff9db5', '#ffd66b', '#8fd0ff', '#a6e38a', '#c3a6ff', '#ffb27a', '#7fe0d0'];
-const KMAX = BALL_TEST ? SHAPES.length - 1 : MAX;
-const kindName = lv => BALL_TEST ? SHAPES[lv].name : DANGO[lv].name + ' 인형';
+// ================= 공룡 인형 =================
+const KMAX = DINOS.length - 1;
+const kindName = lv => DINOS[lv].name;
+const BOOK_KEY = 'claw1_dinobook';
+const FOOT = { r: .05, x: 0, y: -.08, z: 0 };   // 발 쪽 받침 (바닥에 파묻히지 않게)
 
 // ================= 기계 크기 (미터) =================
 const MW = 2.0, MD = 1.6, MH = 2.2;             // 안쪽 폭 / 깊이 / 높이
@@ -142,9 +134,7 @@ const HOLE = { x0: -1.0, x1: -0.42, z0: 0.22, z1: 0.8 };   // 앞쪽 왼편 배�
 const HOME = { x: -0.71, z: 0.51 };              // 집게 시작 위치 (배출구 위)
 const CLAW_TOP = 1.85;
 const GUARD_H = .9;                              // 배출구 아크릴 칸막이 높이
-const CS = 1.5;                                  // 집게 크기 배율 (큰 도형용)
-const SPEED = 0.55;                              // 집게 이동 속도 (m/s)
-const STRENGTH = 0.78;                           // 집게 힘 (잡을 확률에 곱함)
+const CS = 1.5;                                  // 집게 크기 배율 (공룡 인형 크기에 맞춤)
 
 // ================= 렌더러 / 장면 =================
 const cv = $('cv');
@@ -285,7 +275,7 @@ const head = new THREE.Mesh(new THREE.CylinderGeometry(.075, .085, .09, 20), gol
 const knob = new THREE.Mesh(new THREE.SphereGeometry(.05, 16, 12), gold); knob.position.y = .06; clawG.add(knob);
 // 손가락 = 실제 물리 물체. 집게 머리에 '모터 달린 관절'로 연결 → 물건에 막히면 그 힘만큼만 누르고 멈춤
 const HOOK = .3;                                   // 손가락 끝 갈고리 각도
-const CLOSE_F = 2, HOLD_F = .4, OPEN_F = 2;        // 모터 힘: 닫을 때 / 들고 갈 때(난이도) / 벌릴 때
+const CLOSE_F = 1.5, HOLD_F = .2, OPEN_F = 2, LOWER_F = .35;   // 모터 힘: 닫을 때 / 들고 갈 때(난이도) / 벌릴 때 / 내려갈 때(헐렁하게)
 const matClaw = new CANNON.Material('claw');
 world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matClaw, { friction: .6, restitution: 0 }));
 const fingers = [], fingerPts = [], fingerJ = [];
@@ -322,7 +312,7 @@ function fingerAngle(F) {
 }
 // 모터: 목표 각도(claw.open)로 가려고 하되, 힘은 상태별 최대치까지만
 function driveFingers() {
-  const st = claw.state, f = st === 'close' ? CLOSE_F : st === 'lift' || st === 'return' ? HOLD_F : OPEN_F;
+  const st = claw.state, f = st === 'close' ? CLOSE_F : st === 'lift' || st === 'return' ? HOLD_F : st === 'lower' ? LOWER_F : OPEN_F;
   for (const F of fingerJ) {
     F.ang = fingerAngle(F);
     F.h.setMotorMaxForce(f);
@@ -404,95 +394,41 @@ function swing(dt, accX, accZ) {
   claw.z = Math.max(-.68, Math.min(.68, claw.cz + L * Math.sin(claw.az)));
 }
 
+// 흔들리던 집게가 옆으로 부딪히면 튕겨 나옴 (벽·칸막이는 세게, 말랑한 인형은 살짝)
+function bumpClaw() {
+  const L = Math.max(.2, 2.06 - claw.y);
+  for (const c of world.contacts) {
+    let me = null;
+    if (c.bi === headBody || c.bj === headBody) me = headBody;
+    else {
+      const fi = c.bi.fi !== undefined, fj = c.bj.fi !== undefined;
+      if (fi === fj || (fi ? c.bj : c.bi).mass !== 0) continue;      // 손가락은 벽·칸막이에 닿을 때만
+      me = fi ? c.bi : c.bj;
+    }
+    const other = c.bi === me ? c.bj : c.bi, s = c.bi === me ? -1 : 1;
+    const nx = s * c.ni.x, nz = s * c.ni.z, h = Math.hypot(nx, nz);
+    if (h < .5) continue;                                           // 위아래로 얹힌 건 제외
+    const ux = nx / h, uz = nz / h;
+    const vx = claw.vx + L * claw.wx * Math.cos(claw.ax), vz = claw.vz + L * claw.wz * Math.cos(claw.az);
+    const vn = vx * ux + vz * uz;
+    if (vn >= 0) continue;                                          // 이미 멀어지는 중
+    const k = other.mass === 0 ? 1.3 : .6;
+    claw.wx -= k * vn * ux / L; claw.wz -= k * vn * uz / L;
+  }
+}
+
 // ================= 인형 =================
 const plushes = [];
-// 실루엣: 중심에서 각도마다 가장 먼 원 경계 (머리 + 귀)
-function silhouette(parts, n = 72) {
-  const pts = [];
-  for (let i = 0; i < n; i++) {
-    const a = i / n * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a);
-    let best = 0;
-    for (const p of parts) {
-      const b = dx * p.x + dy * p.y, c = p.x * p.x + p.y * p.y - p.r * p.r, disc = b * b - c;
-      if (disc >= 0) best = Math.max(best, b + Math.sqrt(disc));
-    }
-    pts.push([dx * best, dy * best]);
-  }
-  return pts;
-}
-const plushCache = {}, colorMats = {};
-let patTex = null;
-function colorMat(c) {
-  if (!patTex) patTex = canvasTex(256, 128, (g, w, h) => {   // 흰 바탕 줄무늬 → 색을 곱해서 씀
-    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-    g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(0, h * .44, w, h * .12);
-    g.beginPath(); g.arc(w * .25, h * .25, 10, 0, Math.PI * 2); g.arc(w * .75, h * .75, 10, 0, Math.PI * 2); g.fill();
-  });
-  return colorMats[c] || (colorMats[c] = std(c, { map: patTex, roughness: .7 }));
-}
-function plushAsset(lv) {
-  if (plushCache[lv]) return plushCache[lv];
-  if (BALL_TEST) {
-    const S = SHAPES[lv];
-    let geo, R;
-    if (S.type === 'ball') { geo = new THREE.SphereGeometry(S.r, 32, 20); R = S.r; }
-    else if (S.type === 'box') { geo = new THREE.BoxGeometry(S.w, S.h, S.d); R = Math.max(S.w, S.h, S.d) / 2; }
-    else if (S.type === 'cyl') { geo = new THREE.CylinderGeometry(S.r, S.r, S.h, 24); R = Math.max(S.r, S.h / 2); }
-    else { geo = new THREE.ConeGeometry(S.r, S.h, 24); geo.translate(0, -S.h * .25, 0); R = Math.max(S.r, S.h / 2); }  // 무게중심 맞춤
-    const icon = document.createElement('canvas'); icon.width = icon.height = 96;
-    { const g = icon.getContext('2d'); g.fillStyle = COLORS[lv % COLORS.length]; g.strokeStyle = '#fff'; g.lineWidth = 4; g.beginPath();
-      if (S.type === 'ball') g.arc(48, 48, 38, 0, Math.PI * 2);
-      else if (S.type === 'box') { const w = S.w / .34 * 76, h = S.h / .34 * 76; g.rect(48 - w / 2, 48 - h / 2, w, h); }
-      else if (S.type === 'cyl') { g.ellipse(48, 22, 26, 9, 0, Math.PI, 0); g.lineTo(74, 74); g.ellipse(48, 74, 26, 9, 0, 0, Math.PI); g.closePath(); }
-      else { g.moveTo(48, 12); g.lineTo(80, 78); g.ellipse(48, 78, 32, 9, 0, 0, Math.PI); g.closePath(); }
-      g.fill(); g.stroke(); }
-    return (plushCache[lv] = { geo, R, S, shape: true, icon: icon.toDataURL() });
-  }
-  const d = DANGO[lv], s = d.s;
-  const R = .11 + .006 * (lv - 1);                 // 머리 반지름 (m)
-  const k = R / s;                                 // px → m
-  const parts = PARTS[lv].map(p => ({ x: p.x * k, y: -p.y * k, r: p.r * k }));
-  const shape = new THREE.Shape(silhouette(parts).map(([x, y]) => new THREE.Vector2(x, y)));
-  const depth = R * .55, bevel = R * .22;
-  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: R * .1, bevelSegments: 4, curveSegments: 4 });
-  geo.translate(0, 0, -depth / 2);
-  geo.computeVertexNormals();
-  // 앞뒷면 그림
-  const ext = Math.max(...parts.map(p => Math.hypot(p.x, p.y) + p.r)) * 1.25;
-  const tex = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = d.color; g.fillRect(0, 0, w, h);
-    g.translate(w / 2, h / 2); const sc = w / (2 * ext / k); g.scale(sc, sc);
-    drawPiece(g, lv);
-  });
-  tex.repeat.set(1 / (2 * ext), 1 / (2 * ext)); tex.offset.set(.5, .5);
-  const capMat = std(0xffffff, { map: tex, roughness: .85 });
-  const sideMat = std(d.color, { roughness: .9 });
-  const icon = document.createElement('canvas'); icon.width = icon.height = 96;
-  { const g = icon.getContext('2d'); g.translate(48, 52); const sc = 90 / (2 * ext / k); g.scale(sc, sc); drawPiece(g, lv); }
-  return (plushCache[lv] = { geo, mats: [capMat, sideMat], parts, depth: depth + bevel * 2, R, icon: icon.toDataURL() });
-}
 function addPlush(lv, x, y, z) {
-  const A = plushAsset(lv);
-  const mass = A.shape ? A.S.mass : .25 + lv * .01;
-  const mesh = new THREE.Mesh(A.geo, A.shape ? colorMat(COLORS[Math.floor(Math.random() * COLORS.length)]) : A.mats);
+  const { geo, phys, R } = dinoGeo(lv);
+  const mesh = new THREE.Mesh(geo, dinoMaterial(lv));
   mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
-  const body = new CANNON.Body({ mass, material: matPlush, linearDamping: .15, angularDamping: .35, sleepSpeedLimit: .08 });
-  const q = new CANNON.Quaternion(); q.setFromEuler(Math.PI / 2, 0, 0);   // 원기둥 축을 z로
-  if (A.shape) {
-    const S = A.S;
-    if (S.type === 'ball') body.addShape(new CANNON.Sphere(S.r));
-    else if (S.type === 'box') body.addShape(new CANNON.Box(new CANNON.Vec3(S.w / 2, S.h / 2, S.d / 2)));
-    else if (S.type === 'cyl') body.addShape(new CANNON.Cylinder(S.r, S.r, S.h, 12));
-    else body.addShape(new CANNON.Cylinder(S.r * .12, S.r, S.h, 12), new CANNON.Vec3(0, -S.h * .25, 0));
-  }
-  else for (const [i, p] of A.parts.entries()) {
-    if (i === 0) body.addShape(new CANNON.Cylinder(p.r, p.r, A.depth, 12), new CANNON.Vec3(p.x, p.y, 0), q);
-    else body.addShape(new CANNON.Sphere(Math.min(p.r, A.depth / 2)), new CANNON.Vec3(p.x, p.y, 0));
-  }
+  const body = new CANNON.Body({ mass: .3, material: matPlush, linearDamping: .15, angularDamping: .4, sleepSpeedLimit: .08 });
+  for (const q of [...phys, FOOT]) body.addShape(new CANNON.Sphere(q.r), new CANNON.Vec3(q.x, q.y, q.z));
   body.position.set(x, y, z);
-  body.quaternion.setFromEuler(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+  body.quaternion.setFromEuler((Math.random() - .5) * .8, Math.random() * 6.28, (Math.random() - .5) * .8);
   world.addBody(body);
-  const P = { lv, mesh, body, R: A.R, mass, grip: A.shape ? A.S.grip : 1 };
+  const P = { lv, mesh, body, R };
   plushes.push(P);
   return P;
 }
@@ -500,12 +436,10 @@ function removePlush(P) {
   world.removeBody(P.body); scene.remove(P.mesh);
   plushes.splice(plushes.indexOf(P), 1);
 }
-// 어떤 인형이 나올지: 작은 단계일수록 흔하고, 고양이는 아주 드묾
+// 어떤 공룡이 나올지: 종류마다 흔한 정도가 다름 (황금 티라노는 아주 드묾)
 function randomLv() {
-  if (BALL_TEST) return 1 + Math.floor(Math.random() * KMAX);
-  const w = DANGO.map((d, i) => i === 0 ? 0 : i === MAX ? .35 : 1 / Math.sqrt(i));
-  let r = Math.random() * w.reduce((a, b) => a + b, 0);
-  for (let i = 1; i <= MAX; i++) { r -= w[i]; if (r <= 0) return i; }
+  let r = Math.random() * DINOS.reduce((a, d) => a + (d ? d.rare : 0), 0);
+  for (let i = 1; i <= KMAX; i++) { r -= DINOS[i].rare; if (r <= 0) return i; }
   return 1;
 }
 function stock(n, fromTop) {
@@ -548,7 +482,7 @@ const sfx = {
 const COIN_MAX = 30, COIN_REFILL = 5, COIN_MS = 5 * 60 * 1000;
 let coins = +(localStorage.getItem('claw1_coins') ?? COIN_MAX); if (!isFinite(coins)) coins = COIN_MAX;
 let coinAt = +localStorage.getItem('claw1_coinAt') || Date.now();
-const book = JSON.parse(localStorage.getItem((BALL_TEST ? 'claw1_shapebook' : 'claw1_book')) || '{}');
+const book = JSON.parse(localStorage.getItem(BOOK_KEY) || '{}');
 const saveCoins = () => { localStorage.setItem('claw1_coins', coins); localStorage.setItem('claw1_coinAt', coinAt); };
 function refillCoins() {
   if (coins >= COIN_MAX) { coinAt = Date.now(); return; }
@@ -621,7 +555,7 @@ function dropTargetAt(x, z) {
   // 집게 바로 아래 가장 높은 물건 꼭대기 (손가락 끝이 물건 허리쯤까지 내려가게)
   const res = new CANNON.RaycastResult();
   world.raycastClosest(new CANNON.Vec3(x, CLAW_TOP, z), new CANNON.Vec3(x, -1, z), { skipBackfaces: true, collisionFilterMask: 1 }, res);
-  let t = Math.max(.27 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .12 * CS);
+  let t = Math.max(.27 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .07 * CS);
   // 칸막이에 너무 붙어서 손가락을 벌릴 수 없는 자리면 칸막이 위에서 멈춤
   if (openFor(x, z) < .25) t = Math.max(t, GUARD_H + .26 * CS);
   return t;
@@ -642,7 +576,7 @@ function beginDrop() {
   claw.state = 'lower'; setGuide('내려가요…'); sfx.drop();
   claw.open = Math.max(.25, openFor(claw.x, claw.z));
 }
-// 이번 판에 집게 손가락이 직접 건드린 도형 표시 (이것만 당첨 인정)
+// 이번 판에 집게 손가락이 직접 건드린 인형 표시 (이것만 당첨 인정)
 function markTouched() {
   for (const c of world.contacts) {
     const f = c.bi.fi !== undefined ? c.bi : c.bj.fi !== undefined ? c.bj : null;
@@ -651,16 +585,21 @@ function markTouched() {
     if (P) P.round = round;
   }
 }
-// 집게(손가락·머리)가 물건 '위'에 얹혔는지: 접촉면이 위를 향하면 더 못 내려감 (실제 기계에서 줄이 느슨해지는 순간)
+// 더 못 내려가는지 판단 (실제 기계에서 줄이 느슨해지는 순간)
+//  1) 집게 머리(몸통)가 물건 위에 얹힘  2) 손가락이 바닥·칸막이에 닿음  3) 손가락 두 개 이상이 크게 꺾여 걸림
+// 손가락 끝이 물건을 살짝 스치는 정도로는 멈추지 않음 (헐렁한 손가락이 밀려나며 계속 내려감)
 function landed() {
-  if (claw.y > CLAW_TOP - .1) return false;
+  if (claw.y > CLAW_TOP - .1) return null;
   for (const c of world.contacts) {
-    const clawIsI = !!c.bi.isClaw, clawIsJ = !!c.bj.isClaw;
-    if (clawIsI === clawIsJ) continue;
-    const ny = clawIsI ? -c.ni.y : c.ni.y;          // 물건 → 집게 방향의 위쪽 성분
-    if (ny > .6) return true;
+    const ci = !!c.bi.isClaw, cj = !!c.bj.isClaw;
+    if (ci === cj) continue;
+    const me = ci ? c.bi : c.bj, other = ci ? c.bj : c.bi, ny = ci ? -c.ni.y : c.ni.y;
+    if (ny < .6) continue;
+    if (me === headBody) return 'head';
+    if (other.type === CANNON.Body.STATIC) return 'floor';
   }
-  return false;
+  if (fingerJ.filter(F => F.ang > claw.open + .45).length >= 2) return 'jam';
+  return null;
 }
 // 지금 집게에 매달려 올라온 물건 (안내 문구용)
 function carried() {
@@ -682,7 +621,8 @@ function stepClaw(dt) {
     case 'lower': {
       const target = dropTargetAt(claw.x, claw.z);
       claw.y = Math.max(target, claw.y - .6 * dt);
-      if (claw.y <= target + .001 || landed()) { claw.state = 'close'; claw.phaseT = 0; }
+      const why = claw.y <= target + .001 ? 'depth' : landed();
+      if (why) { claw.state = 'close'; claw.phaseT = 0; if (location.search.includes('auto')) console.warn('STOP', why, claw.y.toFixed(2)); }
       break;
     }
     case 'close':                                  // 끝까지 오므리려 함 — 물건에 막히면 모터 힘만큼만 누름
@@ -704,7 +644,7 @@ function stepClaw(dt) {
       if (claw.phaseT > 1.4) {
         claw.state = 'idle'; claw.open = .15; playEnd = performance.now();
         if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
-        if (plushes.length < (BALL_TEST ? 34 : 12)) stock(6, true);
+        if (plushes.length < 30) stock(6, true);
         setButtons();
       }
       break;
@@ -732,14 +672,14 @@ function checkWins() {
 function win(P) {
   removePlush(P);
   pendingWin = true; setGuide('잡았다…!');
-  book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem((BALL_TEST ? 'claw1_shapebook' : 'claw1_book'), JSON.stringify(book));
+  book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem(BOOK_KEY, JSON.stringify(book));
   sfx.win(); vib([30, 40, 60]); updateHud();
   const first = book[P.lv] === 1;
   setTimeout(() => {
     openModal(`<h3>🎉 뽑았어요!</h3>
-      <img class="prize-img" src="${plushAsset(P.lv).icon}" width="140" height="140">
+      <img class="prize-img" src="${dinoIcon(P.lv)}" width="140" height="140">
       <p style="font-size:24px">${kindName(P.lv)}</p>
-      <p>${first ? '✨ 처음 뽑은 인형! 도감에 등록됐어요' : '벌써 ' + book[P.lv] + '개째예요'}</p>
+      <p>${first ? '✨ 처음 뽑은 공룡! 도감에 등록됐어요' : '벌써 ' + book[P.lv] + '개째예요'}</p>
       <div class="row"><button class="primary" id="okBtn">좋아요!</button></div>`);
     $('okBtn').onclick = () => { closeModal(); pendingWin = false; setGuide('코인을 넣고 또 해봐요'); };
   }, 500);
@@ -755,10 +695,10 @@ $('bookBtn').onclick = () => {
   let cells = '';
   for (let lv = 1; lv <= KMAX; lv++) {
     const n = book[lv] || 0;
-    cells += `<div class="${n ? '' : 'lock'}"><img src="${plushAsset(lv).icon}">${n ? kindName(lv).replace('장화 신은 ', '').replace(' 인형', '') : '???'}${n ? `<br><b>×${n}</b>` : ''}</div>`;
+    cells += `<div class="${n ? '' : 'lock'}"><img src="${dinoIcon(lv)}">${n ? kindName(lv) : '???'}${n ? `<br><b>×${n}</b>` : ''}</div>`;
   }
   const kinds = Object.keys(book).length;
-  openModal(`<h3>${BALL_TEST ? '도형 도감' : '인형 도감'} (${kinds}/${KMAX})</h3><div class="book">${cells}</div><div class="row"><button id="closeBtn">닫기</button></div>`);
+  openModal(`<h3>공룡 도감 (${kinds}/${KMAX})</h3><div class="book">${cells}</div><div class="row"><button id="closeBtn">닫기</button></div>`);
   $('closeBtn').onclick = closeModal;
 };
 $('setBtn').onclick = () => {
@@ -825,7 +765,8 @@ function limitSpeed() {                            // 너무 세게 튕기지 �
   }
 }
 // ================= 루프 =================
-const raf = location.search.includes('auto') ? (f => setTimeout(() => f(performance.now()), 16)) : requestAnimationFrame.bind(window);   // 자동 테스트용
+const AUTO = location.search.includes('auto'); let frameN = 0;
+const raf = AUTO ? (f => setTimeout(() => f(performance.now()), 16)) : requestAnimationFrame.bind(window);   // 자동 테스트용
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now;
@@ -835,24 +776,25 @@ function loop(now) {
   driveFingers();
   limitSpeed();
   world.step(1 / 60, dt, 4);
+  bumpClaw();
   if (claw.state !== 'idle' && claw.state !== 'move') markTouched();
   checkWins();
   for (const P of plushes) { P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion); }
   updateClawVisual();
   updateCamera(dt);
-  renderer.render(scene, camera);
+  if (!AUTO || ++frameN % 8 === 0) renderer.render(scene, camera);   // 자동 테스트 땐 가끔만 그림
   raf(loop);
 }
 
 // ================= 시작 =================
 updateClawVisual(); syncFingers(0, true); placeFingers();
-stock(BALL_TEST ? 44 : 16, false);
+stock(40, false);
 for (let i = 0; i < 300; i++) { limitSpeed(); world.step(1 / 60); }
 for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P);   // 쌓다가 저절로 빠진 건 치움
 refillCoins(); updateHud(); setButtons(); resize();
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
-window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ };   // 테스트용
+window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>
