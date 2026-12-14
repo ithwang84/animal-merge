@@ -1,6 +1,9 @@
 // 공룡 봉제인형 (직접 디자인한 귀여운 2등신 공룡들)
 // 앞쪽 = +x, 위 = +y. 크기 단위 m. 물리는 공 여러 개를 붙인 모양(phys)으로 처리
 import * as THREE from 'three';
+import { plushParts, finishPlush, plushGeometry, PLUSH_H } from './dinomesh.js';
+
+export const DINO_SCALE = 1.25;                  // 인형 크기 배율 (집게 실험: 1.25배도 잘 잡힘)
 
 export const DINOS = [null,
   { name: '아기 티라노', color: 0x7cc96b, belly: 0xf6eaa8, accent: 0x4f9e48, rare: 1 },
@@ -36,6 +39,7 @@ const mats = {};
 function mat(color, kind = 'cloth') {
   const k = kind + color; if (mats[k]) return mats[k];
   if (kind === 'eye') { const m = new THREE.MeshStandardMaterial({ color, roughness: .25, metalness: 0 }); m.userData.eye = true; return (mats[k] = m); }
+  if (kind === 'paint') { const m = new THREE.MeshStandardMaterial({ color, map: fabric(), roughness: .95 }); m.userData.paint = true; return (mats[k] = m); }   // 볼터치처럼 천에 물들인 색
   if (kind === 'gold') return (mats[k] = new THREE.MeshStandardMaterial({ color, map: fabric(), roughness: .35, metalness: .45, emissive: 0x4a3200 }));
   const m = new THREE.MeshStandardMaterial({ color, map: fabric(), roughness: .95, metalness: 0 });
   return (mats[k] = m);
@@ -57,7 +61,7 @@ function cyl(g, m, x, y, z, r, h, rot) {
 }
 // 얼굴: 눈 두 개(반짝임) + 볼터치 + 웃는 입
 function face(g, hx, hy, hr, side = .5) {
-  const black = mat(0x2b2230, 'eye'), white = mat(0xffffff, 'eye'), pink = mat(0xff9fb4);
+  const black = mat(0x2b2230, 'eye'), white = mat(0xffffff, 'eye'), pink = mat(0xff8fab, 'paint');
   for (const s of [-1, 1]) {
     const ex = hx + hr * .72, ey = hy + hr * .22, ez = s * hr * side;
     blob(g, black, ex, ey, ez, hr * .17, hr * .2, hr * .17);
@@ -156,48 +160,85 @@ export function buildDino(i) {
   return { group: g, phys, R };
 }
 
-// 게임용: 부품을 하나로 합친 모양 (인형 하나 = 그리기 한 번). 색은 꼭짓점 색으로
+// 게임용: 부품을 녹여 붙인 봉제인형 모양 (인형 하나 = 천 + 눈 두 덩어리). 처음 한 번만 만들어 둠
 const geoCache = {};
+const scaled = (phys, R) => ({ phys: phys.map(q => ({ r: q.r * DINO_SCALE, x: q.x * DINO_SCALE, y: q.y * DINO_SCALE, z: q.z * DINO_SCALE })), R: R * DINO_SCALE });
 export function dinoGeo(i) {
   if (geoCache[i]) return geoCache[i];
   const { group, phys, R } = buildDino(i);
-  group.updateMatrixWorld(true);
-  const pos = [], nor = [], uv = [], col = [], idx = [], m3 = new THREE.Matrix3(), v = new THREE.Vector3();
-  let off = 0;
-  const meshes = []; group.traverse(o => { if (o.isMesh) meshes.push(o); });
-  meshes.sort((a, b) => (a.material.userData.eye ? 1 : 0) - (b.material.userData.eye ? 1 : 0));   // 천 먼저, 눈은 뒤에 (따로 반짝이는 재질)
-  let clothIdx = -1;
-  meshes.forEach(o => {
-    if (o.material.userData.eye && clothIdx < 0) clothIdx = idx.length;
-    const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, c = o.material.color;
-    m3.getNormalMatrix(o.matrixWorld);
-    for (let k = 0; k < P.count; k++) {
-      v.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); pos.push(v.x, v.y, v.z);
-      v.fromBufferAttribute(N, k).applyMatrix3(m3).normalize(); nor.push(v.x, v.y, v.z);
-      uv.push(U ? U.getX(k) : 0, U ? U.getY(k) : 0); col.push(c.r, c.g, c.b);
-    }
-    if (g.index) for (let k = 0; k < g.index.count; k++) idx.push(g.index.getX(k) + off);
-    else for (let k = 0; k < P.count; k++) idx.push(k + off);
-    off += P.count;
-  });
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(idx); geo.computeBoundingSphere();
-  if (clothIdx < 0) clothIdx = idx.length;
-  geo.addGroup(0, clothIdx, 0); geo.addGroup(clothIdx, idx.length - clothIdx, 1);
-  return (geoCache[i] = { geo, phys, R });
+  return (geoCache[i] = { geo: plushGeometry(group, { scale: DINO_SCALE }), ...scaled(phys, R) });
 }
-// 봉제 천: 보송한 털 (가장자리에 부드러운 빛, sheen) + 털 결 요철. 눈: 반짝이는 플라스틱 단추
+// 게임 시작 전에 모든 종류를 미리 만듦: Worker 여러 개로 동시에 (안 되면 그냥 여기서)
+export async function prepareDinos() {
+  const todo = []; for (let i = 1; i < DINOS.length; i++) if (!geoCache[i]) todo.push(i);
+  if (!todo.length) return;
+  let pool = [];
+  try {
+    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1, todo.length));
+    for (let k = 0; k < n; k++) pool.push(new Worker(new URL('./plushworker.js', import.meta.url), { type: 'module' }));
+  } catch (e) { pool = []; }
+  if (pool.length) {
+    const parts = {}; let next = 0, done = 0;
+    await new Promise((res, rej) => {
+      const timer = setTimeout(() => rej(new Error('timeout')), 15000);
+      const send = w => {
+        if (next >= todo.length) return;
+        const i = todo[next++], { group, phys, R } = buildDino(i), p = plushParts(group);
+        parts[i] = { p, phys, R };
+        w.postMessage({ id: i, prims: p.prims, paints: p.paints, h: PLUSH_H });
+      };
+      for (const w of pool) {
+        w.onmessage = e => {
+          const i = e.data.id, { p, phys, R } = parts[i];
+          geoCache[i] = { geo: finishPlush(p, e.data, DINO_SCALE), ...scaled(phys, R) };
+          if (++done === todo.length) { clearTimeout(timer); res(); } else send(w);
+        };
+        w.onerror = e => { clearTimeout(timer); rej(e); };
+        send(w);
+      }
+    }).catch(() => {});
+    pool.forEach(w => w.terminate());
+  }
+  for (const i of todo) dinoGeo(i);                // Worker가 못 한 것은 여기서
+}
+
+// 봉제 천 (밍크 원단 느낌): 가장자리에 부드러운 빛(sheen, 천 색으로 물듦) + 촘촘한 털결 요철 + 얼룩덜룩한 색 차이
+// 모양에 천 무늬 좌표가 없어서 세 방향에서 비춰 입히는 방식(triplanar)으로 털결을 그림
+function plushify(m, fuzzAmt, tint) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.fuzzMap = { value: fuzz() }; sh.uniforms.fuzzAmt = { value: fuzzAmt };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+varying vec3 vOP; varying vec3 vON;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vOP = position; vON = normal;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vOP; varying vec3 vON; uniform sampler2D fuzzMap; uniform float fuzzAmt;
+float triH(vec3 p, vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
+  return texture2D(fuzzMap, p.yz).r * w.x + texture2D(fuzzMap, p.xz).r * w.y + texture2D(fuzzMap, p.xy).r * w.z; }
+vec3 fuzzNormal(vec3 sp, vec3 sn, vec2 dH, float fd) {
+  vec3 sx = normalize(dFdx(sp)), sy = normalize(dFdy(sp)), r1 = cross(sy, sn), r2 = cross(sn, sx);
+  float det = dot(sx, r1) * fd; return normalize(abs(det) * sn - sign(det) * (dH.x * r1 + dH.y * r2)); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+vec3 fN = normalize(vON);
+diffuseColor.rgb *= mix(0.9, 1.06, triH(vOP * 6.0, fN));`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+float fH = triH(vOP * 34.0, fN) * 0.6 + triH(vOP * 71.0 + 0.37, fN) * 0.4;
+normal = fuzzNormal(-vViewPosition, normal, vec2(dFdx(fH), dFdy(fH)) * fuzzAmt, faceDirection);`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+#ifdef USE_SHEEN
+material.sheenColor *= ${tint ? '0.3 + diffuseColor.rgb * 1.2' : 'vec3(1.0)'};
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'plush' + fuzzAmt + tint;
+  return m;
+}
 let plushMat = null, goldMat = null, eyeMat = null;
 export function dinoMaterial(i) {
-  eyeMat = eyeMat || new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .12, clearcoat: 1, clearcoatRoughness: .04 });
-  if (i === 7) return [goldMat || (goldMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, map: fabric(), bumpMap: fuzz(), bumpScale: 1.5,
-    roughness: .32, metalness: .75, sheen: .6, sheenRoughness: .4, sheenColor: 0xfff0b0, emissive: 0x3a2400 })), eyeMat];
-  return [plushMat || (plushMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, map: fabric(), bumpMap: fuzz(), bumpScale: 2.5,
-    roughness: .88, metalness: 0, sheen: 1, sheenRoughness: .5, sheenColor: 0x8a8a8a })), eyeMat];
+  eyeMat = eyeMat || new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .1, clearcoat: 1, clearcoatRoughness: .03 });
+  if (i === 7) return [goldMat || (goldMat = plushify(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .3, metalness: .7,
+    sheen: .7, sheenRoughness: .35, sheenColor: 0xfff0b0, emissive: 0x2a1a00 }), 1.2, false)), eyeMat];
+  return [plushMat || (plushMat = plushify(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .9, metalness: 0,
+    sheen: 1, sheenRoughness: .42, sheenColor: 0xffffff }), 2.4, true)), eyeMat];
 }
 
 // 도감·당첨 그림 (작은 렌더러로 한 번씩 찍어 둠)
@@ -213,7 +254,7 @@ export function dinoIcon(i) {
     const d = new THREE.DirectionalLight(0xffffff, 1.6); d.position.set(1, 2, 2); iconScene.add(d);
     iconCam = new THREE.PerspectiveCamera(30, 1, .1, 10);
   }
-  const { group } = buildDino(i);
+  const group = new THREE.Mesh(dinoGeo(i).geo, dinoMaterial(i));
   group.rotation.y = -.6; iconScene.add(group);
   const box = new THREE.Box3().setFromObject(group), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()).length();
   iconCam.position.set(c.x + s * .3, c.y + s * .5, c.z + s * 1.45); iconCam.lookAt(c);

@@ -126,7 +126,7 @@
 <script type="module">
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { DINOS, dinoGeo, dinoMaterial, dinoIcon } from './dinos.js';
+import { DINOS, dinoGeo, dinoMaterial, dinoIcon, prepareDinos, DINO_SCALE } from './dinos.js';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from './arcade.js';
 const $ = id => document.getElementById(id);
 
@@ -134,7 +134,7 @@ const $ = id => document.getElementById(id);
 const KMAX = DINOS.length - 1;
 const kindName = lv => DINOS[lv].name;
 const BOOK_KEY = 'claw1_dinobook';
-const FOOT = { r: .05, x: 0, y: -.08, z: 0 };   // 발 쪽 받침 (바닥에 파묻히지 않게)
+const FOOT = { r: .05 * DINO_SCALE, x: 0, y: -.08 * DINO_SCALE, z: 0 };   // 발 쪽 받침 (바닥에 파묻히지 않게)
 
 // ================= 기계 크기 (미터) =================
 const MW = 2.0, MD = 1.6, MH = 2.2;             // 안쪽 폭 / 깊이 / 높이
@@ -590,6 +590,7 @@ function randomLv() {
   for (let i = 1; i <= KMAX; i++) { r -= DINOS[i].rare; if (r <= 0) return i; }
   return 1;
 }
+const STOCK_N = 26, STOCK_MIN = 20;                // 인형 수 (1.25배 크기라 예전 40개와 비슷한 높이)
 function stock(n, fromTop) {
   if (fromTop) { for (let i = 0; i < n; i++) addPlush(randomLv(), -.25 + Math.random() * 1.05, 1.5 + (i % 2) * .3, -.55 + Math.random() * 1.1); return; }
   // 처음엔 칸에 맞춰 겹치지 않게 배치
@@ -598,7 +599,7 @@ function stock(n, fromTop) {
   for (let i = 0; i < n; i++) {
     if (i % slots.length === 0) slots.sort(() => Math.random() - .5);
     const [x, z] = slots[i % slots.length];
-    addPlush(randomLv(), x + (Math.random() - .5) * .04, .2 + Math.floor(i / slots.length) * .38, z + (Math.random() - .5) * .04);
+    addPlush(randomLv(), x + (Math.random() - .5) * .04, .22 + Math.floor(i / slots.length) * .45, z + (Math.random() - .5) * .04);
   }
 }
 
@@ -803,7 +804,7 @@ function stepClaw(dt) {
         for (const F of fingerJ) F.b.collisionFilterMask = 1;
         claw.state = 'idle'; claw.open = .15; playEnd = performance.now();
         if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
-        if (plushes.length < 30) stock(6, true);
+        if (plushes.length < STOCK_MIN) stock(5, true);
         setButtons();
       }
       break;
@@ -1040,10 +1041,12 @@ function loop(now) {
 
 // ================= 시작 =================
 updateClawVisual(); syncFingers(0, true); placeFingers();
-stock(40, false);
+refillCoins(); updateHud(); setButtons(); applyQuality();
+setGuide('인형을 채우는 중…'); updateCamera(0); render();
+await prepareDinos();                              // 봉제인형 모양 만들기 (Worker 여럿이 동시에)
+stock(STOCK_N, false);
 for (let i = 0; i < 300; i++) { limitSpeed(); world.step(1 / 60); }
 for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P);   // 쌓다가 저절로 빠진 건 치움
-refillCoins(); updateHud(); setButtons(); applyQuality();
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
 window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera };   // 테스트용
