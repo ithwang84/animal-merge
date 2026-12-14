@@ -283,33 +283,75 @@ const carriage = new THREE.Mesh(new THREE.BoxGeometry(.14, .07, .14), silver); s
 const cable = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, 1, 6), std(0x555566)); scene.add(cable);
 const head = new THREE.Mesh(new THREE.CylinderGeometry(.075, .085, .09, 20), gold); head.castShadow = true; clawG.add(head);
 const knob = new THREE.Mesh(new THREE.SphereGeometry(.05, 16, 12), gold); knob.position.y = .06; clawG.add(knob);
-const fingers = [], fingerPts = [];
+// 손가락 = 실제 물리 물체. 집게 머리에 '모터 달린 관절'로 연결 → 물건에 막히면 그 힘만큼만 누르고 멈춤
+const HOOK = .3;                                   // 손가락 끝 갈고리 각도
+const CLOSE_F = 2, HOLD_F = .4, OPEN_F = 2;        // 모터 힘: 닫을 때 / 들고 갈 때(난이도) / 벌릴 때
+const matClaw = new CANNON.Material('claw');
+world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matClaw, { friction: .6, restitution: 0 }));
+const fingers = [], fingerPts = [], fingerJ = [];
 for (let i = 0; i < 3; i++) {
   const a = i / 3 * Math.PI * 2;
   const pivot = new THREE.Group(); pivot.position.set(Math.cos(a) * .06, -.045, Math.sin(a) * .06); pivot.rotation.y = -a;
   const hinge = new THREE.Group(); pivot.add(hinge);
   const up = new THREE.Mesh(new THREE.BoxGeometry(.022, .16, .03), silver); up.position.set(0, -.08, 0); up.castShadow = true; hinge.add(up);
   const tipG = new THREE.Group(); tipG.position.set(0, -.16, 0); hinge.add(tipG);
-  const tip = new THREE.Mesh(new THREE.BoxGeometry(.022, .1, .03), silver); tip.position.set(-.024, -.042, 0); tip.rotation.z = -.55; tip.castShadow = true; tipG.add(tip);
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(.022, .1, .03), silver); tip.position.set(-Math.sin(HOOK) * .05, -Math.cos(HOOK) * .05, 0); tip.rotation.z = -HOOK; tip.castShadow = true; tipG.add(tip);
   clawG.add(pivot); fingers.push(hinge);
-  // 손가락 충돌 (물리): 손가락 모양 그대로 판 두 개 (윗마디 · 끝마디)
-  fingerBody(up, new CANNON.Box(new CANNON.Vec3(.014 * CS, .08 * CS, .02 * CS)), i);
-  fingerBody(tip, new CANNON.Box(new CANNON.Vec3(.014 * CS, .055 * CS, .02 * CS)), i);
+  const b = new CANNON.Body({ mass: .15, material: matClaw, collisionFilterGroup: 2, collisionFilterMask: 1, angularDamping: .5, linearDamping: .1, allowSleep: false });
+  b.addShape(new CANNON.Box(new CANNON.Vec3(.014 * CS, .08 * CS, .02 * CS)), new CANNON.Vec3(0, -.08 * CS, 0));
+  const qt = new CANNON.Quaternion(); qt.setFromEuler(0, 0, -HOOK);
+  b.addShape(new CANNON.Box(new CANNON.Vec3(.014 * CS, .055 * CS, .02 * CS)), new CANNON.Vec3(-Math.sin(HOOK) * .05 * CS, (-.16 - Math.cos(HOOK) * .05) * CS, 0), qt);
+  b.fi = i; b.isClaw = true; world.addBody(b);
+  const qa = new CANNON.Quaternion(); qa.setFromEuler(0, -a, 0);
+  fingerJ.push({ b, a, qa, pv: new CANNON.Vec3(Math.cos(a) * .06 * CS, -.045 * CS, Math.sin(a) * .06 * CS), h: null, ang: .15 });
 }
-{ // 집게 머리(금색)도 물건과 부딪힘 (손가락 판정에는 안 셈)
-  const b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: matHard, shape: new CANNON.Sphere(.085 * CS),
-    collisionFilterGroup: 2, collisionFilterMask: 1, allowSleep: false });
-  b.isClaw = true; world.addBody(b); fingerPts.push({ obj: head, b });
+const headBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: matHard, shape: new CANNON.Sphere(.085 * CS),
+  collisionFilterGroup: 2, collisionFilterMask: 1, allowSleep: false });
+headBody.isClaw = true; world.addBody(headBody); fingerPts.push({ obj: head, b: headBody });
+for (const F of fingerJ) {
+  F.h = new CANNON.HingeConstraint(headBody, F.b, { pivotA: F.pv, axisA: new CANNON.Vec3(-Math.sin(F.a), 0, Math.cos(F.a)),
+    pivotB: new CANNON.Vec3(0, 0, 0), axisB: new CANNON.Vec3(0, 0, 1), collideConnected: false });
+  F.h.enableMotor(); F.h.setMotorMaxForce(OPEN_F); world.addConstraint(F.h);
 }
-function fingerBody(obj, shape, fi) {
-  const b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: matHard, shape,
-    collisionFilterGroup: 2, collisionFilterMask: 1, allowSleep: false });
-  b.fi = fi; b.isClaw = true; world.addBody(b); fingerPts.push({ obj, b });
+// 손가락 각도 (머리 기준, +면 벌어짐)
+const _qi = new CANNON.Quaternion(), _qr = new CANNON.Quaternion(), _qp = new CANNON.Quaternion();
+function fingerAngle(F) {
+  headBody.quaternion.conjugate(_qi); _qi.mult(F.b.quaternion, _qr);
+  F.qa.conjugate(_qi); _qi.mult(_qr, _qp);
+  return 2 * Math.atan2(_qp.z, _qp.w);
+}
+// 모터: 목표 각도(claw.open)로 가려고 하되, 힘은 상태별 최대치까지만
+function driveFingers() {
+  const st = claw.state, f = st === 'close' ? CLOSE_F : st === 'lift' || st === 'return' ? HOLD_F : OPEN_F;
+  for (const F of fingerJ) {
+    F.ang = fingerAngle(F);
+    F.h.setMotorMaxForce(f);
+    F.h.setMotorSpeed(Math.max(-6, Math.min(6, -8 * (claw.open - F.ang))));
+  }
+}
+// 처음 자리: 머리 자세 기준으로 손가락을 놓음
+function placeFingers() {
+  const qz = new CANNON.Quaternion();
+  for (const F of fingerJ) {
+    qz.setFromEuler(0, 0, claw.open);
+    headBody.quaternion.vmult(F.pv, F.b.position); F.b.position.vadd(headBody.position, F.b.position);
+    headBody.quaternion.mult(F.qa.mult(qz), F.b.quaternion);
+    F.b.velocity.set(0, 0, 0); F.b.angularVelocity.set(0, 0, 0);
+  }
+}
+// cannon-es는 마찰 한도를 '무게'로만 계산함 → 손가락-물건 마찰은 '집게가 누르는 힘'에 비례하게 바꿔 줌
+{
+  const solve0 = world.solver.solve.bind(world.solver);
+  world.solver.solve = (dt, w) => {
+    const grip = .6 * fingerJ[0].h.motorEquation.maxForce / (.25 * CS);
+    for (const fe of w.frictionEquations) {
+      if ((fe.bi.fi !== undefined) === (fe.bj.fi !== undefined)) continue;
+      fe.maxForce = grip; fe.minForce = -grip;
+    }
+    return solve0(dt, w);
+  };
 }
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion();
-// 놓친 도형만 집게를 통과해 빠져나가게 (다른 도형과는 계속 부딪힘)
-function ghost(P) { P.body.collisionFilterMask = 1; P.ghost = true; }
-function unghostAll() { for (const P of plushes) if (P.ghost) { P.body.collisionFilterMask = -1; P.ghost = false; } }
 function syncFingers(dt, teleport) {
   clawG.updateMatrixWorld(true);
   for (const { obj, b } of fingerPts) {
@@ -325,7 +367,7 @@ function updateClawVisual() {
   _car.set(claw.cx, 2.06, claw.cz);
   _up.set(claw.cx - claw.x, 2.06 - claw.y, claw.cz - claw.z).normalize();
   clawG.quaternion.setFromUnitVectors(_Y, _up);              // 줄 방향으로 기울어짐
-  for (const h of fingers) h.rotation.z = claw.open;         // 바깥으로 벌어짐
+  fingers.forEach((h, i) => { h.rotation.z = fingerJ[i].ang; });   // 실제 물리 손가락 각도 그대로
   bridge.position.set(claw.cx, 2.06, 0);
   carriage.position.copy(_car);
   _top.copy(clawG.position).addScaledVector(_up, .06 * CS);
@@ -598,24 +640,7 @@ let round = 0;
 function beginDrop() {
   round++;
   claw.state = 'lower'; setGuide('내려가요…'); sfx.drop();
-  claw.open = Math.max(.25, openFor(claw.x, claw.z)); claw.grip = false; claw.loosen = false; touches.clear(); unghostAll(); claw.liftFrom = 0;
-}
-// 손가락이 어떤 공/인형에 닿았는지 (물리 접촉) 모으기
-const touches = new Map();
-function collectTouches() {
-  for (const c of world.contacts) {
-    const f = c.bi.fi !== undefined ? c.bi : c.bj.fi !== undefined ? c.bj : null;
-    if (!f) continue;
-    const o = f === c.bi ? c.bj : c.bi, P = plushes.find(q => q.body === o);
-    if (!P) continue;
-    // 손가락 안쪽으로 감싼 것만 셈: 도형 중심이 집게 안쪽에 있고, 손가락이 도형보다 바깥에 있어야 함
-    const op = o.position, dO = Math.hypot(op.x - claw.x, op.z - claw.z), dF = Math.hypot(f.position.x - claw.x, f.position.z - claw.z);
-    if (dO > (.06 + .16 * Math.sin(claw.open)) * CS || dF < dO) continue;
-    if (!touches.has(P)) touches.set(P, new Set());
-    touches.get(P).add(f.fi);
-    // 집게 한가운데 있는 걸 두 손가락 이상으로 감쌌을 때만 멈춤 (옆에 걸린 건 무시하고 끝까지 오므림)
-    if (touches.get(P).size >= 2 && claw.phaseT > .2 && dO < .07 * CS) claw.grip = true;
-  }
+  claw.open = Math.max(.25, openFor(claw.x, claw.z));
 }
 // 이번 판에 집게 손가락이 직접 건드린 도형 표시 (이것만 당첨 인정)
 function markTouched() {
@@ -637,31 +662,9 @@ function landed() {
   }
   return false;
 }
-function tryGrab() {
-  let best = null, n = 0;
-  for (const [P, s] of touches) if (plushes.includes(P) && s.size > n) { n = s.size; best = P; }
-  if (!best) return null;
-  const bp = best.body.position, dh = Math.hypot(bp.x - claw.x, bp.z - claw.z);
-  const cf = Math.max(0, 1 - dh / (.15 * CS)) * (n / 3);           // 가운데 + 손가락 많이 닿을수록 1
-  const p = STRENGTH * (n >= 2 ? .45 + .55 * cf : .12) * best.grip * (BALL_TEST ? 1 : 1.1 - best.lv * .025);
-  if (location.search.includes('auto')) console.warn('GRAB n=' + n + ' dh=' + dh.toFixed(3) + ' p=' + p.toFixed(2) + ' open=' + claw.open.toFixed(2) + ' dy=' + (bp.y - claw.y).toFixed(2));
-  if (Math.random() < p) return { P: best, cf };
-  // 실패: 살짝 들썩
-  best.body.wakeUp();
-  best.body.applyImpulse(new CANNON.Vec3((best.body.position.x - claw.x) * .6, .35, (best.body.position.z - claw.z) * .6));
-  return null;
-}
-function attach(g) {
-  claw.held = g.P; claw.cf = g.cf; g.P.round = round;
-  const b = g.P.body; b.type = CANNON.Body.KINEMATIC; b.updateMassProperties(); b.wakeUp();
-  claw.off = { x: b.position.x - claw.x, y: b.position.y - claw.y, z: b.position.z - claw.z };   // 잡힌 자리 그대로 들고 감
-}
-function release() {
-  const P = claw.held; if (!P) return;
-  if (location.search.includes('auto')) { const q = P.body.position; console.warn('RELEASE', claw.state, q.x.toFixed(2), q.y.toFixed(2), q.z.toFixed(2), 'swing', Math.hypot(claw.ax, claw.az).toFixed(3)); }
-  const b = P.body; b.type = CANNON.Body.DYNAMIC; b.mass = P.mass; b.updateMassProperties();
-  b.velocity.set(0, claw.state === 'lift' ? .3 : 0, 0); b.wakeUp();
-  claw.held = null;
+// 지금 집게에 매달려 올라온 물건 (안내 문구용)
+function carried() {
+  return plushes.find(P => { const p = P.body.position; return p.y > .9 && p.y < claw.y && Math.hypot(p.x - claw.x, p.z - claw.z) < .35; });
 }
 
 function stepClaw(dt) {
@@ -682,38 +685,24 @@ function stepClaw(dt) {
       if (claw.y <= target + .001 || landed()) { claw.state = 'close'; claw.phaseT = 0; }
       break;
     }
-    case 'close':
-      claw.phaseT += dt;
-      if (!claw.grip) claw.open = Math.max(.08, claw.open - dt * 1.4);
-      if (claw.phaseT > .75 || (claw.grip && claw.phaseT > .45)) {
-        sfx.grab(); vib(20);
-        const g = tryGrab(); if (g) attach(g); else claw.loosen = true;   // 못 잡으면 올라가며 힘이 풀림
-        claw.state = 'lift'; setGuide('올라가요…');
-      }
+    case 'close':                                  // 끝까지 오므리려 함 — 물건에 막히면 모터 힘만큼만 누름
+      claw.phaseT += dt; claw.open = .02;
+      if (claw.phaseT > 1.0) { sfx.grab(); vib(20); claw.state = 'lift'; setGuide('올라가요…'); }
       break;
     case 'lift':
       claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
-      if (claw.loosen) {                           // 힘 약한 집게: 조금 올라가면 끼어 있던 게 손가락 사이로 빠짐
-        claw.open = Math.min(.3, claw.open + dt * .5);
-        if (!claw.liftFrom) claw.liftFrom = claw.y;
-        if (claw.y - claw.liftFrom > .12) for (const P of touches.keys()) if (!P.ghost && plushes.includes(P)) ghost(P);
-      }
-      slipCheck(dt);
-      if (claw.y >= CLAW_TOP) { claw.state = 'return'; setGuide(claw.held ? '배출구로 가져가요…' : '아까워요…'); }
+      if (claw.y >= CLAW_TOP) { claw.state = 'return'; setGuide(carried() ? '배출구로 가져가요…' : '아까워요…'); }
       break;
     case 'return': {
-      if (claw.loosen) claw.open = Math.min(.3, claw.open + dt * .5);
       const dx = HOME.x - claw.cx, dz = HOME.z - claw.cz, d = Math.hypot(dx, dz);
       if (d < .01 && Math.hypot(claw.vx, claw.vz) < .05) { claw.state = 'drop'; claw.phaseT = 0; }
       else { const v = Math.min(.45, d * 1.5) / Math.max(d, 1e-6); tvx = dx * v; tvz = dz * v; }
-      slipCheck(dt);
       break;
     }
     case 'drop':
-      claw.phaseT += dt; claw.open = Math.min(.5, .08 + claw.phaseT * 1.5);
-      if (claw.phaseT > .25 && claw.held) release();
+      claw.phaseT += dt; claw.open = .6;
       if (claw.phaseT > 1.4) {
-        claw.state = 'idle'; claw.open = .15; playEnd = performance.now(); unghostAll();
+        claw.state = 'idle'; claw.open = .15; playEnd = performance.now();
         if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
         if (plushes.length < (BALL_TEST ? 34 : 12)) stock(6, true);
         setButtons();
@@ -722,11 +711,6 @@ function stepClaw(dt) {
   }
   const [accX, accZ] = moveCarriage(dt, tvx, tvz, claw.state === 'return' ? 1.0 : ACC);   // 돌아갈 땐 기계가 부드럽게
   swing(dt, accX, accZ);
-}
-function slipCheck(dt) {
-  if (!claw.held) return;
-  const rate = (.02 + .08 * (1 - claw.cf) + .1 * Math.hypot(claw.wx, claw.wz)) / claw.held.grip + (BALL_TEST ? 0 : claw.held.lv * .01);   // 초당 미끄러질 확률
-  if (Math.random() < rate * dt) { const P = claw.held; release(); ghost(P); claw.loosen = true; setGuide('앗, 놓쳤어요!'); vib(30); }
 }
 let pendingWin = false, startAt = performance.now(), playEnd = -1e9;
 const inPlay = () => ['lower', 'close', 'lift', 'return', 'drop'].includes(claw.state) || performance.now() - playEnd < 3000;
@@ -848,14 +832,9 @@ function loop(now) {
   if (!(dt > 0)) { raf(loop); return; }             // 시간이 안 흘렀으면 건너뜀 (0으로 나누기 방지)
   stepClaw(dt);
   updateClawVisual(); syncFingers(dt);
-  if (claw.held) {                                 // 잡은 인형은 집게를 따라감
-    const b = claw.held.body, tx = claw.x + claw.off.x * .97, ty = claw.y + claw.off.y, tz = claw.z + claw.off.z * .97;
-    b.velocity.set((tx - b.position.x) / Math.max(dt, .016), (ty - b.position.y) / Math.max(dt, .016), (tz - b.position.z) / Math.max(dt, .016));
-    b.angularVelocity.set(0, 0, 0);
-  }
+  driveFingers();
   limitSpeed();
   world.step(1 / 60, dt, 4);
-  if (claw.state === 'close') collectTouches();
   if (claw.state !== 'idle' && claw.state !== 'move') markTouched();
   checkWins();
   for (const P of plushes) { P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion); }
@@ -866,14 +845,14 @@ function loop(now) {
 }
 
 // ================= 시작 =================
-updateClawVisual(); syncFingers(0, true);
+updateClawVisual(); syncFingers(0, true); placeFingers();
 stock(BALL_TEST ? 44 : 16, false);
 for (let i = 0; i < 300; i++) { limitSpeed(); world.step(1 / 60); }
 for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P);   // 쌓다가 저절로 빠진 건 치움
 refillCoins(); updateHud(); setButtons(); resize();
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
-window.__claw = { claw, plushes, insertCoin, beginDrop, world, touches, book, orbit, joy };   // 테스트용
+window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>
