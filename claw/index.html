@@ -134,7 +134,7 @@ const HOLE = { x0: -1.0, x1: -0.42, z0: 0.22, z1: 0.8 };   // 앞쪽 왼편 배�
 const HOME = { x: -0.77, z: 0.57 };              // 집게 시작·놓는 위치 (칸막이 안쪽 구멍 한가운데)
 const CLAW_TOP = 1.85;
 const GUARD_H = .9;                              // 배출구 아크릴 칸막이 높이
-const CS = 1.5;                                  // 집게 크기 배율 (공룡 인형 크기에 맞춤)
+const CS = 1.0;                                  // 집게 크기 배율 (인형보다 살짝 작게 → 감싸 쥠. 1.2·1.5는 실험에서 더 못 잡음)
 
 // ================= 렌더러 / 장면 =================
 const cv = $('cv');
@@ -271,10 +271,22 @@ const silver = std(0xdfe3ea, { metalness: .8, roughness: .25 });
 const bridge = new THREE.Mesh(new THREE.BoxGeometry(.06, .05, MD - .1), silver); scene.add(bridge);
 const carriage = new THREE.Mesh(new THREE.BoxGeometry(.14, .07, .14), silver); scene.add(carriage);
 const cable = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, 1, 6), std(0x555566)); scene.add(cable);
-const head = new THREE.Mesh(new THREE.CylinderGeometry(.075, .085, .09, 20), gold); head.castShadow = true; clawG.add(head);
-const knob = new THREE.Mesh(new THREE.SphereGeometry(.05, 16, 12), gold); knob.position.y = .06; clawG.add(knob);
+// 집게 머리: 크롬 원통을 층층이 (실제 기계처럼)
+const chrome = std(0xeef1f6, { metalness: .65, roughness: .2 });
+const head = new THREE.Group(); clawG.add(head);
+{
+  const part = (geo, mat, y, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; m.rotation.x = rx; m.castShadow = true; head.add(m); return m; };
+  part(new THREE.CylinderGeometry(.068, .072, .085, 28), chrome, 0);              // 몸통
+  part(new THREE.CylinderGeometry(.086, .086, .018, 28), chrome, -.043);          // 아래 받침
+  part(new THREE.TorusGeometry(.071, .008, 8, 28), gold, .02, Math.PI / 2);      // 금색 띠
+  part(new THREE.CylinderGeometry(.042, .055, .035, 24), chrome, .06);            // 윗마개
+  part(new THREE.CylinderGeometry(.016, .016, .06, 12), chrome, .1);              // 줄 잇는 축
+}
 // 손가락 = 실제 물리 물체. 집게 머리에 '모터 달린 관절'로 연결 → 물건에 막히면 그 힘만큼만 누르고 멈춤
-const HOOK = .3;                                   // 손가락 끝 갈고리 각도
+// 갈래 모양: 원호 (중심 ARC_C, 경첩에서 시작해 끝이 안쪽으로 말림). 단위는 집게 크기 기준
+const ARC_C = [-.08, -.13], ARC_R = Math.hypot(ARC_C[0], ARC_C[1]), ARC_T0 = Math.atan2(-ARC_C[1], -ARC_C[0]), ARC_T1 = -80 * Math.PI / 180;
+const arcPt = t => { const a = ARC_T0 + (ARC_T1 - ARC_T0) * t; return [ARC_C[0] + ARC_R * Math.cos(a), ARC_C[1] + ARC_R * Math.sin(a)]; };
+const PRONG_OPEN = .65, PRONG_W = .011, TIP_R = .017;
 const CLOSE_F = 1.5, HOLD_F = .2, OPEN_F = 2, LOWER_F = .35;   // 모터 힘: 닫을 때 / 들고 갈 때(난이도) / 벌릴 때 / 내려갈 때(헐렁하게)
 const matClaw = new CANNON.Material('claw');
 world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matClaw, { friction: .6, restitution: 0 }));
@@ -283,14 +295,19 @@ for (let i = 0; i < 3; i++) {
   const a = i / 3 * Math.PI * 2;
   const pivot = new THREE.Group(); pivot.position.set(Math.cos(a) * .06, -.045, Math.sin(a) * .06); pivot.rotation.y = -a;
   const hinge = new THREE.Group(); pivot.add(hinge);
-  const up = new THREE.Mesh(new THREE.BoxGeometry(.022, .16, .03), silver); up.position.set(0, -.08, 0); up.castShadow = true; hinge.add(up);
-  const tipG = new THREE.Group(); tipG.position.set(0, -.16, 0); hinge.add(tipG);
-  const tip = new THREE.Mesh(new THREE.BoxGeometry(.022, .1, .03), silver); tip.position.set(-Math.sin(HOOK) * .05, -Math.cos(HOOK) * .05, 0); tip.rotation.z = -HOOK; tip.castShadow = true; tipG.add(tip);
+  const curve = new THREE.CatmullRomCurve3(Array.from({ length: 13 }, (_, k) => { const [x, y] = arcPt(k / 12); return new THREE.Vector3(x, y, 0); }));
+  const prong = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, PRONG_W, 8), chrome); prong.castShadow = true; hinge.add(prong);
+  const [tx, ty] = arcPt(1);
+  const tipBall = new THREE.Mesh(new THREE.SphereGeometry(TIP_R, 12, 8), chrome); tipBall.position.set(tx, ty, 0); hinge.add(tipBall);
+  const knuckle = new THREE.Mesh(new THREE.BoxGeometry(.03, .03, .036), chrome); knuckle.castShadow = true; pivot.add(knuckle);
   clawG.add(pivot); fingers.push(hinge);
   const b = new CANNON.Body({ mass: .15, material: matClaw, collisionFilterGroup: 2, collisionFilterMask: 1, angularDamping: .5, linearDamping: .1, allowSleep: false });
-  b.addShape(new CANNON.Box(new CANNON.Vec3(.014 * CS, .08 * CS, .02 * CS)), new CANNON.Vec3(0, -.08 * CS, 0));
-  const qt = new CANNON.Quaternion(); qt.setFromEuler(0, 0, -HOOK);
-  b.addShape(new CANNON.Box(new CANNON.Vec3(.014 * CS, .055 * CS, .02 * CS)), new CANNON.Vec3(-Math.sin(HOOK) * .05 * CS, (-.16 - Math.cos(HOOK) * .05) * CS, 0), qt);
+  for (let k = 0; k < 6; k++) {                    // 휘어진 갈래 = 원호를 따라 짧은 판 6개 + 끝 공
+    const [x0, y0] = arcPt(k / 6), [x1, y1] = arcPt((k + 1) / 6), q = new CANNON.Quaternion();
+    q.setFromEuler(0, 0, Math.atan2(-(x1 - x0), y1 - y0));
+    b.addShape(new CANNON.Box(new CANNON.Vec3(PRONG_W * CS, (Math.hypot(x1 - x0, y1 - y0) / 2 + .004) * CS, .014 * CS)), new CANNON.Vec3((x0 + x1) / 2 * CS, (y0 + y1) / 2 * CS, 0), q);
+  }
+  b.addShape(new CANNON.Sphere(TIP_R * CS), new CANNON.Vec3(tx * CS, ty * CS, 0));
   b.fi = i; b.isClaw = true; world.addBody(b);
   const qa = new CANNON.Quaternion(); qa.setFromEuler(0, -a, 0);
   fingerJ.push({ b, a, qa, pv: new CANNON.Vec3(Math.cos(a) * .06 * CS, -.045 * CS, Math.sin(a) * .06 * CS), h: null, ang: .15 });
@@ -561,9 +578,9 @@ function dropTargetAt(x, z) {
   // 집게 바로 아래 가장 높은 물건 꼭대기 (손가락 끝이 물건 허리쯤까지 내려가게)
   const res = new CANNON.RaycastResult();
   world.raycastClosest(new CANNON.Vec3(x, CLAW_TOP, z), new CANNON.Vec3(x, -1, z), { skipBackfaces: true, collisionFilterMask: 1 }, res);
-  let t = Math.max(.27 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .07 * CS);
+  let t = Math.max(.34 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .07 * CS);
   // 칸막이에 너무 붙어서 손가락을 벌릴 수 없는 자리면 칸막이 위에서 멈춤
-  if (openFor(x, z) < .25) t = Math.max(t, GUARD_H + .26 * CS);
+  if (openFor(x, z) < .25) t = Math.max(t, GUARD_H + .34 * CS);
   return t;
 }
 // 칸막이까지 거리 → 손가락을 그만큼만 벌림 (손가락이 칸막이를 뚫지 않게)
@@ -571,10 +588,16 @@ function guardDist(x, z) {
   const rect = (x0, x1, z0, z1) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
   return Math.min(rect(HOLE.x1 - .12, HOLE.x1, HOLE.z0, HOLE.z1), rect(HOLE.x0, HOLE.x1, HOLE.z0, HOLE.z0 + .12));
 }
+// 갈래를 th만큼 벌렸을 때 머리 중심에서 가장 멀리 나가는 거리 (집게 크기 기준)
+function prongReach(th) {
+  let m = 0;
+  for (let k = 0; k <= 12; k++) { const [x, y] = arcPt(k / 12); m = Math.max(m, x * Math.cos(th) - y * Math.sin(th)); }
+  return .06 + m + PRONG_W;
+}
 function openFor(x, z) {
-  const r = guardDist(x, z) / CS - .015;                // 손가락 끝이 닿을 수 있는 반지름 (집게 크기 기준)
-  const sn = (r - .02) / .17 * Math.sin(.75);
-  return sn >= Math.sin(.75) ? .75 : sn <= 0 ? 0 : Math.asin(sn);
+  const r = guardDist(x, z) / CS - .01;
+  for (let th = PRONG_OPEN; th > 0; th -= .02) if (prongReach(th) <= r) return th;
+  return 0;
 }
 let round = 0;
 function beginDrop() {
