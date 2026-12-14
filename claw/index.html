@@ -141,7 +141,7 @@ const MW = 2.0, MD = 1.6, MH = 2.2;             // 안쪽 폭 / 깊이 / 높이
 const HOLE = { x0: -1.0, x1: -0.42, z0: 0.22, z1: 0.8 };   // 앞쪽 왼편 배출구
 const HOME = { x: -0.71, z: 0.51 };              // 집게 시작 위치 (배출구 위)
 const CLAW_TOP = 1.85;
-const GUARD_H = .6;                              // 배출구 아크릴 칸막이 높이
+const GUARD_H = .9;                              // 배출구 아크릴 칸막이 높이
 const CS = 1.5;                                  // 집게 크기 배율 (큰 도형용)
 const SPEED = 0.55;                              // 집게 이동 속도 (m/s)
 const STRENGTH = 0.78;                           // 집게 힘 (잡을 확률에 곱함)
@@ -303,6 +303,7 @@ function fingerBody(obj, r, fi) {
   b.fi = fi; world.addBody(b); fingerPts.push({ obj, b });
 }
 const _v = new THREE.Vector3();
+function fingersSolid(on) { for (const { b } of fingerPts) b.collisionResponse = on; }
 function syncFingers(dt, teleport) {
   clawG.updateMatrixWorld(true);
   for (const { obj, b } of fingerPts) {
@@ -572,14 +573,25 @@ function dropTargetAt(x, z) {
   const res = new CANNON.RaycastResult();
   world.raycastClosest(new CANNON.Vec3(x, CLAW_TOP, z), new CANNON.Vec3(x, -1, z), { skipBackfaces: true, collisionFilterMask: 1 }, res);
   let t = Math.max(.27 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .12 * CS);
-  // 벌어진 손가락이 칸막이에 걸리는 자리면 칸막이 위에서 멈춤
-  const span = .2 * CS;
-  if (x - span < HOLE.x1 + .02 && z + span > HOLE.z0 - .02) t = Math.max(t, GUARD_H + .26 * CS);
+  // 칸막이에 너무 붙어서 손가락을 벌릴 수 없는 자리면 칸막이 위에서 멈춤
+  if (openFor(x, z) < .25) t = Math.max(t, GUARD_H + .26 * CS);
   return t;
 }
+// 칸막이까지 거리 → 손가락을 그만큼만 벌림 (손가락이 칸막이를 뚫지 않게)
+function guardDist(x, z) {
+  const rect = (x0, x1, z0, z1) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
+  return Math.min(rect(HOLE.x1 - .12, HOLE.x1, HOLE.z0, HOLE.z1), rect(HOLE.x0, HOLE.x1, HOLE.z0, HOLE.z0 + .12));
+}
+function openFor(x, z) {
+  const r = guardDist(x, z) / CS - .015;                // 손가락 끝이 닿을 수 있는 반지름 (집게 크기 기준)
+  const sn = (r - .02) / .17 * Math.sin(.75);
+  return sn >= Math.sin(.75) ? .75 : sn <= 0 ? 0 : Math.asin(sn);
+}
+let round = 0;
 function beginDrop() {
+  round++;
   claw.state = 'lower'; setGuide('내려가요…'); sfx.drop();
-  claw.open = .75; claw.grip = false; claw.loosen = false; touches.clear();
+  claw.open = Math.max(.25, openFor(claw.x, claw.z)); claw.grip = false; claw.loosen = false; touches.clear(); fingersSolid(true); claw.liftFrom = 0;
 }
 // 손가락이 어떤 공/인형에 닿았는지 (물리 접촉) 모으기
 const touches = new Map();
@@ -594,7 +606,17 @@ function collectTouches() {
     if (dO > (.06 + .16 * Math.sin(claw.open)) * CS || dF < dO) continue;
     if (!touches.has(P)) touches.set(P, new Set());
     touches.get(P).add(f.fi);
-    if (touches.get(P).size >= 2 && claw.phaseT > .2) claw.grip = true;   // 두 손가락 이상으로 감싸면 더 안 오므림
+    // 집게 한가운데 있는 걸 두 손가락 이상으로 감쌌을 때만 멈춤 (옆에 걸린 건 무시하고 끝까지 오므림)
+    if (touches.get(P).size >= 2 && claw.phaseT > .2 && dO < .07 * CS) claw.grip = true;
+  }
+}
+// 이번 판에 집게 손가락이 직접 건드린 도형 표시 (이것만 당첨 인정)
+function markTouched() {
+  for (const c of world.contacts) {
+    const f = c.bi.fi !== undefined ? c.bi : c.bj.fi !== undefined ? c.bj : null;
+    if (!f) continue;
+    const o = f === c.bi ? c.bj : c.bi, P = plushes.find(q => q.body === o);
+    if (P) P.round = round;
   }
 }
 function tryGrab() {
@@ -612,12 +634,13 @@ function tryGrab() {
   return null;
 }
 function attach(g) {
-  claw.held = g.P; claw.cf = g.cf;
+  claw.held = g.P; claw.cf = g.cf; g.P.round = round;
   const b = g.P.body; b.type = CANNON.Body.KINEMATIC; b.updateMassProperties(); b.wakeUp();
   claw.off = { x: b.position.x - claw.x, y: b.position.y - claw.y, z: b.position.z - claw.z };   // 잡힌 자리 그대로 들고 감
 }
 function release() {
   const P = claw.held; if (!P) return;
+  if (location.search.includes('auto')) { const q = P.body.position; console.warn('RELEASE', claw.state, q.x.toFixed(2), q.y.toFixed(2), q.z.toFixed(2), 'swing', Math.hypot(claw.ax, claw.az).toFixed(3)); }
   const b = P.body; b.type = CANNON.Body.DYNAMIC; b.mass = P.mass; b.updateMassProperties();
   b.velocity.set(0, claw.state === 'lift' ? .3 : 0, 0); b.wakeUp();
   claw.held = null;
@@ -652,12 +675,16 @@ function stepClaw(dt) {
       break;
     case 'lift':
       claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
-      if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);   // 손가락이 벌어져서 끼어 있던 게 빠짐
+      if (claw.loosen) {                           // 힘 약한 집게: 조금 올라가면 끼어 있던 게 손가락 사이로 빠짐
+        claw.open = Math.min(.3, claw.open + dt * .5);
+        if (!claw.liftFrom) claw.liftFrom = claw.y;
+        if (claw.y - claw.liftFrom > .12) fingersSolid(false);
+      }
       slipCheck(dt);
       if (claw.y >= CLAW_TOP) { claw.state = 'return'; setGuide(claw.held ? '배출구로 가져가요…' : '아까워요…'); }
       break;
     case 'return': {
-      if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);
+      if (claw.loosen) claw.open = Math.min(.3, claw.open + dt * .5);
       const dx = HOME.x - claw.cx, dz = HOME.z - claw.cz, d = Math.hypot(dx, dz);
       if (d < .01 && Math.hypot(claw.vx, claw.vz) < .05) { claw.state = 'drop'; claw.phaseT = 0; }
       else { const v = Math.min(.45, d * 1.5) / Math.max(d, 1e-6); tvx = dx * v; tvz = dz * v; }
@@ -668,7 +695,7 @@ function stepClaw(dt) {
       claw.phaseT += dt; claw.open = Math.min(.5, .08 + claw.phaseT * 1.5);
       if (claw.phaseT > .25 && claw.held) release();
       if (claw.phaseT > 1.4) {
-        claw.state = 'idle'; claw.open = .15; playEnd = performance.now();
+        claw.state = 'idle'; claw.open = .15; playEnd = performance.now(); fingersSolid(true);
         if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
         if (plushes.length < (BALL_TEST ? 34 : 12)) stock(6, true);
         setButtons();
@@ -680,8 +707,8 @@ function stepClaw(dt) {
 }
 function slipCheck(dt) {
   if (!claw.held) return;
-  const rate = (.1 + .5 * (1 - claw.cf) + .3 * Math.hypot(claw.wx, claw.wz)) / claw.held.grip + (BALL_TEST ? 0 : claw.held.lv * .01);   // 초당 미끄러질 확률
-  if (Math.random() < rate * dt) { release(); claw.loosen = true; setGuide('앗, 놓쳤어요!'); vib(30); }
+  const rate = (.03 + .15 * (1 - claw.cf) + .2 * Math.hypot(claw.wx, claw.wz)) / claw.held.grip + (BALL_TEST ? 0 : claw.held.lv * .01);   // 초당 미끄러질 확률
+  if (Math.random() < rate * dt) { release(); claw.loosen = true; fingersSolid(false); setGuide('앗, 놓쳤어요!'); vib(30); }
 }
 let pendingWin = false, startAt = performance.now(), playEnd = -1e9;
 const inPlay = () => ['lower', 'close', 'lift', 'return', 'drop'].includes(claw.state) || performance.now() - playEnd < 3000;
@@ -691,12 +718,12 @@ function checkWins() {
     if (location.search.includes('auto') && !isFinite(p.x + p.y + p.z)) console.warn('NAN', P.lv, claw.state);
     if (location.search.includes('auto') && !P.seen && p.x < HOLE.x1 && p.z > HOLE.z0) { P.seen = 1; console.warn('ENTER', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2), P.body.velocity.y.toFixed(2)); }
     if (p.y < -.15 && location.search.includes('auto')) console.warn('FALL', P.lv, claw.state, p.x.toFixed(2), p.z.toFixed(2), (performance.now() - startAt).toFixed(0));
-    const inHole = p.x < HOLE.x1 + .05 && p.z > HOLE.z0 - .05;
+    const inHole = p.x < HOLE.x1 - .1 && p.z > HOLE.z0 + .1;   // 실제로 뚫린 칸 (두꺼운 칸막이 안쪽)
     if (p.y < -.02 && !inHole) {                   // 배출구 아닌 곳에서 바닥 밑으로 파고들면 더미 위로 되돌림
       P.body.position.set(Math.min(.8, Math.max(-.2, p.x)), 1.3, Math.min(.55, Math.max(-.55, p.z)));
       P.body.velocity.set(0, 0, 0); P.body.angularVelocity.set(0, 0, 0); P.body.wakeUp();
     }
-    else if (p.y < -.15) { if (inPlay()) win(P); else removePlush(P); }   // 집게로 한 판 하는 중에 들어간 것만 당첨                  // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
+    else if (p.y < -.15) { if (inPlay() && P.round === round) win(P); else { if (location.search.includes('auto')) console.warn('SPILL', P.lv); removePlush(P); } }   // 집게로 건드린 게 아니면 당첨 아님   // 집게로 한 판 하는 중에 들어간 것만 당첨                  // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
     else if (p.y < -2 || Math.abs(p.x) > 1.3 || Math.abs(p.z) > 1.1) { console.warn('lost', P.lv, p.x, p.y, p.z); removePlush(P); }          // 혹시 밖으로 빠지면 정리
   }
 }
@@ -811,6 +838,7 @@ function loop(now) {
   limitSpeed();
   world.step(1 / 60, dt, 4);
   if (claw.state === 'close') collectTouches();
+  if (claw.state !== 'idle' && claw.state !== 'move') markTouched();
   checkWins();
   for (const P of plushes) { P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion); }
   updateClawVisual();
