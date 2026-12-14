@@ -22,10 +22,20 @@ function fabric() {
   fabricTex = new THREE.CanvasTexture(c); fabricTex.wrapS = fabricTex.wrapT = THREE.RepeatWrapping; fabricTex.colorSpace = THREE.SRGBColorSpace;
   return fabricTex;
 }
+// 털 결 (울퉁불퉁한 짧은 털 → 빛이 고르지 않게 맺힘)
+let fuzzTex = null;
+function fuzz() {
+  if (fuzzTex) return fuzzTex;
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 9000; i++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},.35)`; g.save(); g.translate(Math.random() * 256, Math.random() * 256); g.rotate(Math.random() * 6.3); g.fillRect(0, 0, 1, 4); g.restore(); }
+  fuzzTex = new THREE.CanvasTexture(c); fuzzTex.wrapS = fuzzTex.wrapT = THREE.RepeatWrapping; fuzzTex.repeat.set(3, 3);
+  return fuzzTex;
+}
 const mats = {};
 function mat(color, kind = 'cloth') {
   const k = kind + color; if (mats[k]) return mats[k];
-  if (kind === 'eye') return (mats[k] = new THREE.MeshStandardMaterial({ color, roughness: .25, metalness: 0 }));
+  if (kind === 'eye') { const m = new THREE.MeshStandardMaterial({ color, roughness: .25, metalness: 0 }); m.userData.eye = true; return (mats[k] = m); }
   if (kind === 'gold') return (mats[k] = new THREE.MeshStandardMaterial({ color, map: fabric(), roughness: .35, metalness: .45, emissive: 0x4a3200 }));
   const m = new THREE.MeshStandardMaterial({ color, map: fabric(), roughness: .95, metalness: 0 });
   return (mats[k] = m);
@@ -154,8 +164,11 @@ export function dinoGeo(i) {
   group.updateMatrixWorld(true);
   const pos = [], nor = [], uv = [], col = [], idx = [], m3 = new THREE.Matrix3(), v = new THREE.Vector3();
   let off = 0;
-  group.traverse(o => {
-    if (!o.isMesh) return;
+  const meshes = []; group.traverse(o => { if (o.isMesh) meshes.push(o); });
+  meshes.sort((a, b) => (a.material.userData.eye ? 1 : 0) - (b.material.userData.eye ? 1 : 0));   // 천 먼저, 눈은 뒤에 (따로 반짝이는 재질)
+  let clothIdx = -1;
+  meshes.forEach(o => {
+    if (o.material.userData.eye && clothIdx < 0) clothIdx = idx.length;
     const g = o.geometry, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv, c = o.material.color;
     m3.getNormalMatrix(o.matrixWorld);
     for (let k = 0; k < P.count; k++) {
@@ -173,12 +186,18 @@ export function dinoGeo(i) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx); geo.computeBoundingSphere();
+  if (clothIdx < 0) clothIdx = idx.length;
+  geo.addGroup(0, clothIdx, 0); geo.addGroup(clothIdx, idx.length - clothIdx, 1);
   return (geoCache[i] = { geo, phys, R });
 }
-let plushMat = null, goldMat = null;
+// 봉제 천: 보송한 털 (가장자리에 부드러운 빛, sheen) + 털 결 요철. 눈: 반짝이는 플라스틱 단추
+let plushMat = null, goldMat = null, eyeMat = null;
 export function dinoMaterial(i) {
-  if (i === 7) return goldMat || (goldMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: fabric(), roughness: .35, metalness: .45, emissive: 0x4a3200 }));
-  return plushMat || (plushMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: fabric(), roughness: .92, metalness: 0 }));
+  eyeMat = eyeMat || new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .12, clearcoat: 1, clearcoatRoughness: .04 });
+  if (i === 7) return [goldMat || (goldMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, map: fabric(), bumpMap: fuzz(), bumpScale: 1.5,
+    roughness: .32, metalness: .75, sheen: .6, sheenRoughness: .4, sheenColor: 0xfff0b0, emissive: 0x3a2400 })), eyeMat];
+  return [plushMat || (plushMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, map: fabric(), bumpMap: fuzz(), bumpScale: 2.5,
+    roughness: .88, metalness: 0, sheen: 1, sheenRoughness: .5, sheenColor: 0x8a8a8a })), eyeMat];
 }
 
 // 도감·당첨 그림 (작은 렌더러로 한 번씩 찍어 둠)
