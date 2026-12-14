@@ -590,7 +590,7 @@ function stepClaw(dt) {
       claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
       if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);   // 손가락이 벌어져서 끼어 있던 게 빠짐
       slipCheck(dt);
-      if (claw.y >= CLAW_TOP) { claw.state = 'return'; camMode = 'front'; setGuide(claw.held ? '잡았다…!' : '아까워요…'); }
+      if (claw.y >= CLAW_TOP) { claw.state = 'return'; camMode = 'front'; setGuide(claw.held ? '배출구로 가져가요…' : '아까워요…'); }
       break;
     case 'return': {
       if (claw.loosen) claw.open = Math.min(.55, claw.open + dt * .9);
@@ -628,7 +628,7 @@ function checkWins() {
 }
 function win(P) {
   removePlush(P);
-  pendingWin = true;
+  pendingWin = true; setGuide('잡았다…!');
   book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem((BALL_TEST ? 'claw1_shapebook' : 'claw1_book'), JSON.stringify(book));
   sfx.win(); vib([30, 40, 60]); updateHud();
   const first = book[P.lv] === 1;
