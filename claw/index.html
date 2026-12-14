@@ -764,25 +764,65 @@ function limitSpeed() {                            // 너무 세게 튕기지 �
     if (ws > 12) w.scale(12 / ws, w);
   }
 }
+// 물리 계산이 깨지면(NaN) 손가락이 사라짐 → 바로 집게에 다시 붙이고, 깨진 인형은 더미 위로
+const okv = v => isFinite(v.x) && isFinite(v.y) && isFinite(v.z);
+const okb = b => okv(b.position) && okv(b.velocity) && okv(b.angularVelocity) && isFinite(b.quaternion.x + b.quaternion.y + b.quaternion.z + b.quaternion.w);
+function physOK() { return world.bodies.every(okb); }   // 벽·바닥까지 (0×NaN=NaN이라 움직이지 않는 물체 속도에도 번짐)
+function resetBody(b, x, y, z) {
+  b.position.set(x, y, z); b.previousPosition.copy(b.position); b.interpolatedPosition.copy(b.position);
+  b.quaternion.set(0, 0, 0, 1); b.previousQuaternion.set(0, 0, 0, 1); b.interpolatedQuaternion.set(0, 0, 0, 1);
+  b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0); b.force.set(0, 0, 0); b.torque.set(0, 0, 0);
+  b.vlambda.set(0, 0, 0); b.wlambda.set(0, 0, 0); b.aabbNeedsUpdate = true; b.updateInertiaWorld(true); b.wakeUp();
+}
+function healPhysics() {
+  const bad = [];
+  if (!okb(headBody)) { bad.push('H'); resetBody(headBody, claw.x, claw.y, claw.z); syncFingers(FIX, true); }
+  for (const P of plushes) if (!okb(P.body)) { bad.push('D' + P.lv); resetBody(P.body, -.1 + Math.random() * .9, 1.1 + Math.random() * .9, (Math.random() - .5) * 1.1); }
+  for (const F of fingerJ) { if (!okb(F.b)) bad.push('F' + F.b.fi); resetBody(F.b, 0, 0, 0); }
+  for (const b of world.bodies) if (b.type === CANNON.Body.STATIC && !okb(b)) {
+    bad.push('S'); b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0); b.vlambda.set(0, 0, 0); b.wlambda.set(0, 0, 0);
+  }
+  placeFingers();
+  return bad.join(',');
+}
+function contactInfo() {
+  return world.contacts.filter(c => c.bi.fi !== undefined || c.bj.fi !== undefined).map(c => {
+    const f = c.bi.fi !== undefined ? c.bi : c.bj, o = f === c.bi ? c.bj : c.bi, os = f === c.bi ? c.sj : c.si;
+    const P = plushes.find(q => q.body === o);
+    return 'F' + f.fi + '-' + (o.fi !== undefined ? 'F' + o.fi : o === headBody ? 'H' : P ? 'D' + P.lv + (os ? os.type : '') : 'S');
+  }).join(',');
+}
+
 // ================= 루프 =================
 const AUTO = location.search.includes('auto'); let frameN = 0;
-const raf = AUTO ? (f => setTimeout(() => f(performance.now()), 16)) : requestAnimationFrame.bind(window);   // 자동 테스트용
-let last = performance.now();
-function loop(now) {
-  const dt = Math.min(.05, (now - last) / 1000); last = now;
-  if (!(dt > 0)) { raf(loop); return; }             // 시간이 안 흘렀으면 건너뜀 (0으로 나누기 방지)
-  stepClaw(dt);
-  updateClawVisual(); syncFingers(dt);
+const TICK = +(new URLSearchParams(location.search).get('tick') || 16);
+const raf = AUTO ? (f => setTimeout(() => f(performance.now()), TICK)) : requestAnimationFrame.bind(window);   // 자동 테스트용
+let last = performance.now(), acc = 0;
+// 물리·집게는 항상 1/60초씩 똑같이 계산 (화면이 60Hz든 144Hz든, 잠깐 버벅여도 같은 결과)
+const FIX = 1 / 60;
+function tick(h) {
+  stepClaw(h);
+  updateClawVisual(); syncFingers(h);
   driveFingers();
   limitSpeed();
-  world.step(1 / 60, dt, 4);
+  const info = AUTO ? contactInfo() : '';
+  world.step(h);
+  if (!physOK()) { const bad = healPhysics(); if (AUTO) console.warn('FINGER NAN', bad, claw.state, claw.x.toFixed(2), claw.y.toFixed(2), claw.z.toFixed(2), 'open', claw.open.toFixed(2), info); }
   bumpClaw();
   if (claw.state !== 'idle' && claw.state !== 'move') markTouched();
   checkWins();
-  for (const P of plushes) { P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion); }
-  updateClawVisual();
-  updateCamera(dt);
-  if (!AUTO || ++frameN % 8 === 0) renderer.render(scene, camera);   // 자동 테스트 땐 가끔만 그림
+}
+function loop(now) {
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (dt > 0) {
+    acc += dt; let n = 0;
+    while (acc >= FIX && n < 5) { acc -= FIX; n++; tick(FIX); }
+    if (n === 5) acc = 0;                           // 너무 밀렸으면 따라잡지 않고 버림
+    for (const P of plushes) { P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion); }
+    updateClawVisual();
+    updateCamera(dt);
+    if (!AUTO || ++frameN % 8 === 0) renderer.render(scene, camera);   // 자동 테스트 땐 가끔만 그림
+  }
   raf(loop);
 }
 
@@ -794,7 +834,7 @@ for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P);   // 
 refillCoins(); updateHud(); setButtons(); resize();
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
-window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera };   // 테스트용
+window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>
