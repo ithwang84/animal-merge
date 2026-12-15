@@ -159,6 +159,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { DINOS, dinoGeo, dinoMaterial, dinoIcon, prepareDinos, DINO_SCALE } from './dinos.js';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from './arcade.js';
+import { STRAP_TYPES, makeStrap, addSewnLabel } from './tags.js';
 const $ = id => document.getElementById(id);
 
 // ================= 공룡 인형 =================
@@ -468,6 +469,7 @@ const head = new THREE.Group(); clawG.add(head);
 const ARC_C = [-.08, -.13], ARC_R = Math.hypot(ARC_C[0], ARC_C[1]), ARC_T0 = Math.atan2(-ARC_C[1], -ARC_C[0]), ARC_T1 = -80 * Math.PI / 180;
 const arcPt = t => { const a = ARC_T0 + (ARC_T1 - ARC_T0) * t; return [ARC_C[0] + ARC_R * Math.cos(a), ARC_C[1] + ARC_R * Math.sin(a)]; };
 const PRONG_OPEN = .65, PRONG_W = .011, TIP_R = .017;
+const TIP_L = new CANNON.Vec3(arcPt(1)[0] * CS, arcPt(1)[1] * CS, 0);   // 갈래 끝 공 (손가락 몸 기준)
 const CLOSE_F = 1.5, HOLD_F = .2, OPEN_F = 2, LOWER_F = .35;   // 모터 힘: 닫을 때 / 들고 갈 때(난이도) / 벌릴 때 / 내려갈 때(헐렁하게)
 const matClaw = new CANNON.Material('claw');
 world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matClaw, { friction: .6, restitution: 0 }));
@@ -641,12 +643,107 @@ function addPlush(lv, x, y, z, si = randomSize()) {
   body.quaternion.setFromEuler((Math.random() - .5) * .8, Math.random() * 6.28, (Math.random() - .5) * .8);
   world.addBody(body);
   const P = { lv, si, mesh, body, R: R * S.s, born: round };   // born: 몇 번째 판 때 들어온 인형인지 (보충 인형 구분용)
+  addSewnLabel(mesh, lv, S.s);                     // 엉덩이 쪽 천 라벨 (보기용)
+  if (Math.random() < TAG_P) addStrap(P, phys, S.s);  // 셋 중 하나쯤은 볼체인·끈 고리·키링
   plushes.push(P);
   return P;
 }
 function removePlush(P) {
+  if (hook && hook.P === P) releaseHook();
+  if (P.strap) P.strap.dispose();
   world.removeBody(P.body); scene.remove(P.mesh);
   plushes.splice(plushes.indexOf(P), 1);
+}
+// ---- 볼체인·끈 고리·키링 달린 인형 (모양·처짐은 tags.js 의 흉내 물리, cannon 물체 없음)
+//  갈래 끝이 끈 밑으로 들어가거나 키링 링을 꿰면 '걸림' → 갈래 끝과 인형의 꿰맨 자리를 끈(Tether)으로 이음.
+//  실험(_test/tag.mjs): 고리를 노리고 '잡기'로 높이를 맞추면 기본 크기 ~85%, 큰 ~50%, 왕 ~30% 배출 (몸통을 잡으면 왕은 ~5%)
+const TAG_P = .35;
+const STRAP_BOUNDS = { x0: -MW / 2, x1: MW / 2, z0: -MD / 2, z1: MD / 2, hx1: HOLE.x1, hz0: HOLE.z0 };
+function addStrap(P, phys, s) {
+  let top = phys[0]; for (const q of phys) if (q.y + q.r > top.y + top.r) top = q;   // 가장 높은 공 꼭대기에 꿰맴
+  P.strapAp = new CANNON.Vec3(top.x * s, (top.y + top.r * .97) * s, top.z * s);
+  const forced = AUTO && new URLSearchParams(location.search).get('strap');   // 시험용: 끈 종류 고정
+  P.strap = makeStrap(scene, STRAP_TYPES.includes(forced) ? forced : STRAP_TYPES[Math.floor(Math.random() * STRAP_TYPES.length)], Math.random() < .5, STRAP_BOUNDS);
+}
+// 끈이 부딪칠 인형 공들 (매 스텝 한 번 계산: x,y,z,r 이어 붙인 배열)
+let strapSph = new Float32Array(0);
+const _sp = new CANNON.Vec3();
+function collectSpheres() {
+  let m = 0; for (const P of plushes) m += P.body.shapes.length;
+  if (strapSph.length < m * 4) strapSph = new Float32Array(m * 4 + 64);
+  let k = 0;
+  for (const P of plushes) { const b = P.body;
+    for (let i = 0; i < b.shapes.length; i++) { b.quaternion.vmult(b.shapeOffsets[i], _sp); strapSph[k++] = b.position.x + _sp.x; strapSph[k++] = b.position.y + _sp.y; strapSph[k++] = b.position.z + _sp.z; strapSph[k++] = b.shapes[i].radius || .05; } }
+  return k;
+}
+const _near = [], _tips = [], _upL = new CANNON.Vec3(0, 1, 0), _N = new CANNON.Vec3();
+function stepStraps(h) {
+  if (!plushes.some(P => P.strap)) return;
+  const k = collectSpheres();
+  _tips.length = 0;                                  // 갈래 끝 공도 끈을 밀어냄
+  for (const F of fingerJ) { const t = F.b.pointToWorldFrame(TIP_L); _tips.push(t.x, t.y, t.z, TIP_R * CS); }
+  for (const P of plushes) {
+    if (!P.strap) continue;
+    const A = P.body.pointToWorldFrame(P.strapAp);
+    _near.length = 0;                                // 가까운 공만 (끈 길이 + 여유)
+    for (let j = 0; j < k; j += 4) { const dx = strapSph[j] - A.x, dy = strapSph[j + 1] - A.y, dz = strapSph[j + 2] - A.z; if (dx * dx + dy * dy + dz * dz < .2) _near.push(strapSph[j], strapSph[j + 1], strapSph[j + 2], strapSph[j + 3]); }
+    for (let j = 0; j < _tips.length; j += 4) { const dx = _tips[j] - A.x, dy = _tips[j + 1] - A.y, dz = _tips[j + 2] - A.z; if (dx * dx + dy * dy + dz * dz < .1) _near.push(_tips[j], _tips[j + 1], _tips[j + 2], _tips[j + 3]); }
+    let tip = null;
+    if (hook && hook.P === P) {                      // 걸린 끈: 고리는 갈래 끝 공 윗면에 걸쳐짐, 키링은 링이 끝에 꿰어짐
+      tip = hook.F.b.pointToWorldFrame(TIP_L);
+      if (P.strap.type !== 'key') tip.y += TIP_R * CS + .003;
+    }
+    P.body.quaternion.vmult(_upL, _N);               // 꿰맨 자리의 바깥 방향 (인형이 굴러도 따라 돔)
+    P.strap.step(h, A, _near, tip, _N);
+  }
+}
+// 두 점 사이가 len 보다 멀어지지 않게 당기기만 하는 끈 (걸린 고리)
+class Tether extends CANNON.Constraint {
+  constructor(a, pA, b, pB, len, maxF = 1e3) {
+    super(a, b); this.pA = pA; this.pB = pB; this.len = len;
+    const eq = this.eq = new CANNON.ContactEquation(a, b); eq.minForce = -maxF; eq.maxForce = 0; this.equations.push(eq);
+    this._ra = new CANNON.Vec3(); this._rb = new CANNON.Vec3(); this._d = new CANNON.Vec3(); this.dist = 0;
+  }
+  update() {
+    const a = this.bodyA, b = this.bodyB, eq = this.eq;
+    a.quaternion.vmult(this.pA, this._ra); b.quaternion.vmult(this.pB, this._rb);
+    this._d.copy(b.position); this._d.vadd(this._rb, this._d); this._d.vsub(a.position, this._d); this._d.vsub(this._ra, this._d);
+    this.dist = this._d.length(); if (this.dist > 1e-6) this._d.scale(1 / this.dist, this._d); else this._d.set(0, -1, 0);
+    eq.ni.copy(this._d); eq.ri.copy(this._ra); this._d.scale(this.len, this._d); eq.ri.vadd(this._d, eq.ri); eq.rj.copy(this._rb);
+    eq.enabled = this.dist >= this.len;
+  }
+}
+let hook = null;                                   // { P, F, c } 지금 갈래에 걸린 끈
+let tickN = 0;
+function tryHook() {
+  if (hook) return;
+  for (const F of fingerJ) {                         // 갈래 끝: 지난 스텝 → 지금 (고리 구멍을 지났는지 보려고)
+    const tp = F.b.pointToWorldFrame(TIP_L);
+    F.tipPrev = F.tipT === tickN - 1 ? F.tipNow : null; F.tipNow = tp; F.tipT = tickN;
+  }
+  for (const P of plushes) {
+    if (!P.strap || P.gone) continue;
+    if (Math.hypot(P.body.position.x - claw.x, P.body.position.z - claw.z) > .6) continue;
+    for (const F of fingerJ) {
+      const tp = F.tipNow, kk = P.strap.hookTest(tp, F.tipPrev);
+      if (kk < 0) { if (AUTO && P.strap.why !== 'side' && P.strap.why !== 'prev' && /^(margin|out [0-4]\.)/.test(P.strap.why)) console.warn('NOHOOK', P.strap.why, 'f' + F.b.fi); continue; }
+      const len = Math.max(.03, P.strap.hookLen(kk), tp.distanceTo(P.body.pointToWorldFrame(P.strapAp)) - .01);
+      const c = new Tether(F.b, TIP_L, P.body, P.strapAp, len); world.addConstraint(c);
+      hook = { P, F, c }; P.round = round;          // 걸린 것도 '집게가 건드린 인형'
+      P.strap.pin(kk);
+      P.body.allowSleep = false; P.body.wakeUp();     // 잠든 물체는 끈이 당겨도 안 깨어남
+      tone(1568, .07, { type: 'triangle', vol: .06 }); vib(15);
+      setGuide(P.strap.type === 'key' ? '키링에 걸렸다!' : P.strap.type === 'ball' ? '볼체인에 걸렸다!' : '끈에 걸렸다!');
+      if (AUTO) console.warn('HOOK', P.strap.type, P.lv, 'size' + P.si, 'len', len.toFixed(3));
+      return;
+    }
+  }
+}
+function releaseHook() {
+  if (!hook) return;
+  const { P, c } = hook; world.removeConstraint(c);
+  if (P.strap) P.strap.unpin();
+  P.body.allowSleep = true; hook = null;
 }
 // 어떤 공룡이 나올지: 종류마다 흔한 정도가 다름 (황금 티라노는 아주 드묾)
 function randomLv() {
@@ -727,8 +824,9 @@ function setButtons() {
   const st = claw.state;
   coinBtn.disabled = st !== 'idle';             // 코인은 기다릴 때만, 내리기는 움직이는 동안만
   coinBtn.classList.toggle('hot', st === 'idle');
-  dropBtn.disabled = st !== 'move';
-  dropBtn.classList.toggle('hot', st === 'move');
+  dropBtn.disabled = !(st === 'move' || st === 'lower');   // 내려가는 중에 한 번 더 = 그 자리에서 잡기
+  dropBtn.classList.toggle('hot', st === 'move' || st === 'lower');
+  dropBtn.textContent = st === 'lower' ? '잡기!' : '내리기';
   stickEl.classList.toggle('off', st !== 'move');
 }
 function insertCoin() {
@@ -739,7 +837,16 @@ function insertCoin() {
   coins--; saveCoins(); updateHud(); sfx.coin(); vib(15); audio();
   claw.state = 'move'; claw.time = MOVE_TIME; lastSec = -1; setButtons();
 }
-function dropNow() { if (claw.state === 'move') { humOff(); beginDrop(); setButtons(); } }
+function dropNow() {
+  if (claw.state === 'move') { humOff(); beginDrop(); setButtons(); }
+  else if (claw.state === 'lower' && claw.y < CLAW_TOP - .12) {   // 고리 높이에서 일찍 오므리기
+    let a = 0; for (const F of fingerJ) a += F.ang;
+    claw.early = { y: claw.y, a: a / fingerJ.length };
+    claw.state = 'close'; claw.phaseT = 0; setGuide('잡아라!'); setButtons(); if (AUTO) console.warn('STOP early', claw.y.toFixed(2));
+  }
+}
+// 갈래 끝 높이 (경첩 기준, 손가락 각도 a): 오므리면 원호를 따라 안쪽 아래로 ~3cm 내려감
+const tipLY = a => TIP_L.x * Math.sin(a) + TIP_L.y * Math.cos(a);
 coinBtn.onclick = () => insertCoin();
 dropBtn.onclick = () => dropNow();
 // 레버: 끌어당긴 방향과 거리만큼 움직임
@@ -803,8 +910,8 @@ function openFor(x, z) {
 }
 let round = 0;
 function beginDrop() {
-  round++;
-  claw.state = 'lower'; setGuide('내려가요…'); sfx.drop();
+  round++; claw.early = null;
+  claw.state = 'lower'; setGuide('내려가요… 잡기!를 누르면 바로 오므려요'); sfx.drop();
   claw.open = Math.max(.25, openFor(claw.x, claw.z));
 }
 // 이번 판에 집게 손가락이 직접 건드린 인형 표시 (이것만 당첨 인정)
@@ -853,20 +960,25 @@ function stepClaw(dt) {
       const target = dropTargetAt(claw.x, claw.z);
       claw.y = Math.max(target, claw.y - .6 * dt);
       const why = claw.y <= target + .001 ? 'depth' : landed();
-      if (why) { claw.state = 'close'; claw.phaseT = 0; if (location.search.includes('auto')) console.warn('STOP', why, claw.y.toFixed(2)); }
+      if (why) { claw.state = 'close'; claw.phaseT = 0; setButtons(); if (location.search.includes('auto')) console.warn('STOP', why, claw.y.toFixed(2)); }
       break;
     }
     case 'close':                                  // 끝까지 오므리려 함 — 물건에 막히면 모터 힘만큼만 누름
       claw.phaseT += dt; claw.open = .02;
+      if (claw.early) {                            // '잡기'로 멈췄으면 갈래 끝이 그 높이 그대로 수평으로 지나가게 머리를 살짝 올림
+        let a = 0; for (const F of fingerJ) a += F.ang; a /= fingerJ.length;
+        claw.y = Math.min(CLAW_TOP, claw.early.y + Math.max(0, tipLY(claw.early.a) - tipLY(a)));
+      }
       if (claw.phaseT > 1.0) { sfx.grab(); vib(20); claw.state = 'lift'; setGuide('올라가요…'); }
       break;
     case 'lift':
+      claw.phaseT += dt;
       claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
       if (claw.y >= CLAW_TOP) { claw.state = 'return'; setGuide(carried() ? '배출구로 가져가요…' : '아까워요…'); }
       break;
     case 'return': {
       const dx = HOME.x - claw.cx, dz = HOME.z - claw.cz, d = Math.hypot(dx, dz);
-      if (d < .01 && Math.hypot(claw.vx, claw.vz) < .05) { claw.state = 'drop'; claw.phaseT = 0; }
+      if (d < .01 && Math.hypot(claw.vx, claw.vz) < .05) { claw.state = 'drop'; claw.phaseT = 0; releaseHook(); }
       else { const v = Math.min(.45, d * 1.5) / Math.max(d, 1e-6); tvx = dx * v; tvz = dz * v; }
       break;
     }
@@ -878,7 +990,7 @@ function stepClaw(dt) {
       }
       if (claw.phaseT > DROP_WAIT + 1.8) {
         for (const F of fingerJ) F.b.collisionFilterMask = 1;
-        claw.state = 'idle'; claw.open = .15; playEnd = performance.now();
+        claw.state = 'idle'; claw.open = .15; playEnd = performance.now(); releaseHook();
         if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
         if (plushes.length < STOCK_MIN) stock(4, true);
         setButtons();
@@ -1035,7 +1147,7 @@ function resetBody(b, x, y, z) {
 function healPhysics() {
   const bad = [];
   if (!okb(headBody)) { bad.push('H'); resetBody(headBody, claw.x, claw.y, claw.z); syncFingers(FIX, true); }
-  for (const P of plushes) if (!okb(P.body)) { bad.push('D' + P.lv); resetBody(P.body, -.1 + Math.random() * .9, 1.1 + Math.random() * .9, (Math.random() - .5) * 1.1); }
+  for (const P of plushes) if (!okb(P.body)) { bad.push('D' + P.lv); if (hook && hook.P === P) releaseHook(); resetBody(P.body, -.1 + Math.random() * .9, 1.1 + Math.random() * .9, (Math.random() - .5) * 1.1); }
   for (const F of fingerJ) { if (!okb(F.b)) bad.push('F' + F.b.fi); resetBody(F.b, 0, 0, 0); }
   for (const b of world.bodies) if (b.type === CANNON.Body.STATIC && !okb(b)) {
     bad.push('S'); b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0); b.vlambda.set(0, 0, 0); b.wlambda.set(0, 0, 0);
@@ -1103,6 +1215,7 @@ function animateFx(dt) {
 }
 
 function tick(h) {
+  tickN++;
   stepClaw(h);
   updateClawVisual(); syncFingers(h);
   driveFingers();
@@ -1111,6 +1224,8 @@ function tick(h) {
   world.step(h);
   if (!physOK()) { const bad = healPhysics(); if (AUTO) console.warn('FINGER NAN', bad, claw.state, claw.x.toFixed(2), claw.y.toFixed(2), claw.z.toFixed(2), 'open', claw.open.toFixed(2), info); }
   bumpClaw();
+  if (claw.state === 'close' || (claw.state === 'lift' && claw.phaseT < 1.4)) tryHook();
+  stepStraps(h);
   if (claw.state !== 'idle' && claw.state !== 'move') markTouched();
   checkWins();
 }
@@ -1120,7 +1235,10 @@ function loop(now) {
     acc += dt; let n = 0;
     while (acc >= FIX && n < 5) { acc -= FIX; n++; tick(FIX); }
     if (n === 5) acc = 0;                           // 너무 밀렸으면 따라잡지 않고 버림
-    for (const P of plushes) { P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion); }
+    for (const P of plushes) {
+      P.mesh.position.copy(P.body.position); P.mesh.quaternion.copy(P.body.quaternion);
+      if (P.strap) P.strap.render(dt);
+    }
     updateClawVisual();
     updateCamera(dt); animateFx(dt); watchPerf(dt);
     if (!AUTO || ++frameN % 8 === 0) render();   // 자동 테스트 땐 가끔만 그림
@@ -1139,7 +1257,7 @@ settle(300);
 for (let k = 0; k < 2 && plushes.length < STOCK_N; k++) { stock(STOCK_N - plushes.length, true); settle(200); }   // 낮은 칸막이 너머로 빠진 만큼 다시 채움
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
-window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera };   // 테스트용
+window.__claw = { claw, plushes, insertCoin, beginDrop, dropNow, getHook: () => hook, TIP_L, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>
