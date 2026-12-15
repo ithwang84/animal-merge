@@ -160,6 +160,8 @@ import * as CANNON from 'cannon-es';
 import { DINOS, dinoGeo, dinoMaterial, dinoIcon, prepareDinos, DINO_SCALE } from './dinos.js';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from './arcade.js';
 import { STRAP_TYPES, makeStrap, addSewnLabel } from './tags.js';
+const AUTO = location.search.includes('auto'), QS = new URLSearchParams(location.search);   // ?auto = 자동 테스트
+const tune = (k, d) => AUTO && QS.has(k) ? +QS.get(k) : d;                                    // 시험 때만 주소로 값 바꿔 보기
 const $ = id => document.getElementById(id);
 
 // ================= 공룡 인형 =================
@@ -214,8 +216,70 @@ world.broadphase = new CANNON.SAPBroadphase(world);
 // 매 스텝 다시 정렬 (거의 정렬된 목록이라 삽입 정렬은 거의 공짜)
 { const bp = world.broadphase, pairs = bp.collisionPairs.bind(bp); bp.collisionPairs = (w, p1, p2) => { bp.dirty = true; return pairs(w, p1, p2); }; }
 const matPlush = new CANNON.Material('plush'), matHard = new CANNON.Material('hard');
-world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matPlush, { friction: .55, restitution: .05 }));
-world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matHard, { friction: .45, restitution: .1 }));
+world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matPlush, { friction: tune('mup', .55), restitution: .05 }));
+world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matHard, { friction: tune('muh', .45), restitution: .1 }));
+// ---- 엔진(cannon-es) 보정: 2026-12 물리 점검에서 찾은 것 ----
+// ① 엔진의 '최대 힘'(마찰 한도·모터 힘)은 사실 한 스텝 충격량이라 60배로 먹힘 (_test/fric_unit.mjs, motor_unit.mjs).
+//    마찰 한도 = 무게×μ×60 → 3.4N짜리 판을 370N으로 밀어야 미끄러짐(접착제). 벽에 살짝 닿은 인형이 벽에 붙어 매달리기도 했음.
+//    → 마찰 한도를 '그 접촉이 실제로 누르는 힘 × μ'(쿨롱 마찰)로 풀이 반복마다 다시 잡음. 접촉 → 마찰 → 경첩·끈 순서로 풂.
+// ② 접촉이 깊이 0에서 매 스텝 생겼다 사라졌다 해서, 쌓인 인형이 서로 툭툭 치며 영영 못 잠들었음(28개 중 26개가 계속 꿈틀)
+//    → SLOP 만큼은 파묻힌 채로 둠(_test/pile.mjs: 전부 바로 잠들고 계산도 200분의 1). 인형은 말랑하니 2mm는 안 보임.
+// ③ 느리게 닿을 땐(BOUNCE_V 아래) 튕기지 않음.
+const SLOP = .002, BOUNCE_V = .3;
+const CHUTE_MU = .03;                              // 배출구 칸막이·통로 벽의 마찰: 놓은 인형이 칸막이 윗면과 벽 사이에 걸쳐 버티지 못하게 (진짜 마찰로 바꾸니 12판에 2번 걸쳤음)
+let gripMu = 0;                                    // 0보다 크면 손가락-인형 마찰계수를 이 값으로 (쥐고 있을 때)
+let solvePre = null;                               // 풀이 직전에 부르는 자리 (갈래를 '축으로만 도는 물체'로 만드는 데 씀)
+{
+  const _a = new CANNON.Vec3(), _b = new CANNON.Vec3();
+  CANNON.ContactEquation.prototype.computeB = function (h) {
+    const bi = this.bi, bj = this.bj, ri = this.ri, rj = this.rj, n = this.ni, GA = this.jacobianElementA, GB = this.jacobianElementB;
+    ri.cross(n, _a); rj.cross(n, _b);
+    n.negate(GA.spatial); _a.negate(GA.rotational); GB.spatial.copy(n); GB.rotational.copy(_b);
+    let g = (bj.position.x + rj.x - bi.position.x - ri.x) * n.x + (bj.position.y + rj.y - bi.position.y - ri.y) * n.y + (bj.position.z + rj.z - bi.position.z - ri.z) * n.z;
+    const vn = bj.velocity.dot(n) - bi.velocity.dot(n), wn = bj.angularVelocity.dot(_b) - bi.angularVelocity.dot(_a);
+    const e = this.restitution > 0 && vn + wn < -BOUNCE_V ? 1 + this.restitution : 1;
+    if (!this.rope) g += SLOP;                       // 걸린 끈(Tether)은 길이 그대로
+    return -g * this.a - (e * vn + wn) * this.b - h * this.computeGiMf();
+  };
+  const lam = [], Bs = [], iC = [], par = [], mus = [], ord = [];
+  world.solver.solve = function (dt, w) {
+    const eqs = this.equations, N = eqs.length; if (!N) return 0;
+    const bodies = w.bodies, nb = bodies.length, cs = w.contacts, fs = w.frictionEquations, nC = cs.length, nF = fs.length, gl = w.gravity.length();
+    for (let i = 0; i < nb; i++) { const b = bodies[i]; b.updateSolveMassProperties(); b.vlambda.set(0, 0, 0); b.wlambda.set(0, 0, 0); }
+    if (solvePre) solvePre();
+    lam.length = Bs.length = iC.length = par.length = mus.length = ord.length = N;
+    for (let i = 0; i < N; i++) { const c = eqs[i]; c._k = i; lam[i] = 0; Bs[i] = c.computeB(dt); iC[i] = 1 / c.computeC(); par[i] = -1; }
+    let o = 0;
+    for (let i = 0; i < nC; i++) ord[o++] = cs[i]._k;
+    for (let i = 0; i < nF; i++) ord[o++] = fs[i]._k;
+    for (let i = nF + nC; i < N; i++) ord[o++] = i;
+    if (nF === 2 * nC) for (let i = 0; i < nC; i++) {              // 마찰 식 둘 ↔ 그 접촉
+      const c = cs[i], f1 = fs[2 * i], f2 = fs[2 * i + 1], im = c.bi.invMass + c.bj.invMass;
+      let mu = im > 0 ? f1.maxForce * im / gl : 0;                 // 엔진이 넣어 둔 한도(μ×중력×환산질량)에서 μ만 꺼냄
+      if (gripMu && (c.bi.fi !== undefined) !== (c.bj.fi !== undefined) && c.bi.mass > 0 && c.bj.mass > 0) mu = gripMu;
+      else if ((c.bi.type === 2 || c.bj.type === 2) && c.bi.position.x + c.ri.x < HOLE.x1 + .04 && c.bi.position.z + c.ri.z > HOLE.z0 - .04) mu = CHUTE_MU;   // 배출구 둘레(칸막이·통로 벽)는 미끄러움
+      par[f1._k] = par[f2._k] = c._k; mus[f1._k] = mus[f2._k] = mu;
+    }
+    let iter = 0; const tol2 = this.tolerance * this.tolerance;
+    for (; iter !== this.iterations; iter++) {
+      let tot = 0;
+      for (let q = 0; q < N; q++) {
+        const j = ord[q], c = eqs[j], l0 = lam[j];
+        let lo = c.minForce, hi = c.maxForce;
+        if (par[j] >= 0) { hi = mus[j] * lam[par[j]]; lo = -hi; }
+        let d = iC[j] * (Bs[j] - c.computeGWlambda() - c.eps * l0);
+        if (l0 + d < lo) d = lo - l0; else if (l0 + d > hi) d = hi - l0;
+        lam[j] += d; tot += d > 0 ? d : -d; c.addToWlambda(d);
+      }
+      if (tot * tot < tol2) break;
+    }
+    for (let i = 0; i < nb; i++) { const b = bodies[i];
+      b.vlambda.vmul(b.linearFactor, b.vlambda); b.velocity.vadd(b.vlambda, b.velocity);
+      b.wlambda.vmul(b.angularFactor, b.wlambda); b.angularVelocity.vadd(b.wlambda, b.angularVelocity); }
+    const inv = 1 / dt; for (let i = 0; i < N; i++) eqs[i].multiplier = lam[i] * inv;   // 식마다 실제 힘(N)
+    return iter;
+  };
+}
 
 function staticBox(w, h, d, x, y, z, mat = matHard) {
   const b = new CANNON.Body({ mass: 0, material: mat, shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)) });
@@ -416,7 +480,7 @@ const fx = { flowV: [], flowH: [], bulbs: null, bulbPos: [], btn: null, stick: n
 // ================= 집게 =================
 const claw = { x: HOME.x, z: HOME.z, y: CLAW_TOP, open: .15, state: 'idle', held: null, cf: 0, phaseT: 0,
   cx: HOME.x, cz: HOME.z, vx: 0, vz: 0,              // 위 레일의 수레 위치·속도
-  ax: 0, az: 0, wx: 0, wz: 0, time: 0 };             // 줄에 매달린 집게의 흔들림 (각도·각속도)
+  ax: 0, az: 0, wx: 0, wz: 0, time: 0, load: 0, block: 0, shyT: 0, vy: 0 };             // 줄에 매달린 집게의 흔들림 (각도·각속도)
 const MOVE_TIME = 20;                              // 레버로 움직일 수 있는 시간 (초)
 const clawG = new THREE.Group(); clawG.scale.setScalar(CS); scene.add(clawG);
 const gold = new THREE.MeshStandardMaterial({ color: 0xf2c14e, metalness: 1, roughness: .22 });
@@ -470,10 +534,15 @@ const ARC_C = [-.08, -.13], ARC_R = Math.hypot(ARC_C[0], ARC_C[1]), ARC_T0 = Mat
 const arcPt = t => { const a = ARC_T0 + (ARC_T1 - ARC_T0) * t; return [ARC_C[0] + ARC_R * Math.cos(a), ARC_C[1] + ARC_R * Math.sin(a)]; };
 const PRONG_OPEN = .65, PRONG_W = .011, TIP_R = .017;
 const TIP_L = new CANNON.Vec3(arcPt(1)[0] * CS, arcPt(1)[1] * CS, 0);   // 갈래 끝 공 (손가락 몸 기준)
-const CLOSE_F = 1.5, HOLD_F = .2, OPEN_F = 2, LOWER_F = .35;   // 모터 힘: 닫을 때 / 들고 갈 때(난이도) / 벌릴 때 / 내려갈 때(헐렁하게)
+// 모터 회전력(N·m): 닫을 때 / 들고 갈 때(난이도) / 벌릴 때 / 내려갈 때(헐렁하게). 갈래 길이 ~0.2m → 끝에서 미는 힘 = 회전력×5 (N)
+//  (엔진의 setMotorMaxForce 는 한 스텝 충격량이라 ×FIX 해서 넣음. 예전 값 1.5/.2/.35 는 실제론 90/12/21 N·m 였음 = 꿈쩍도 안 하는 쇠갈고리)
+const CLOSE_T = tune('ct', 2), HOLD_T = tune('ht', 2), OPEN_T = 2, LOWER_T = tune('lt', 1);
+const GRIP_MU = tune('gmu', 1.2);                   // 쥐고 있을 때 갈래-인형 마찰계수 (말랑한 인형에 갈래가 파묻히는 효과까지 쳐서 높게)
+const LOWER_MU = tune('lmu', .15);                  // 내려갈 때 갈래-인형 마찰계수: 매끈한 크롬이라 옆 인형 어깨에 얹히면 미끄러져 사이로 들어감 (실험: 39% → 64%)
+const CLAW_W = tune('cw', 30);                      // 집게 무게(N): 내려가다 이만큼 받쳐지면 줄이 느슨해져 더 안 누름
 const matClaw = new CANNON.Material('claw');
 world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matClaw, { friction: .6, restitution: 0 }));
-const fingers = [], fingerPts = [], fingerJ = [];
+const fingers = [], fingerJ = [];
 for (let i = 0; i < 3; i++) {
   const a = i / 3 * Math.PI * 2;
   const pivot = new THREE.Group(); pivot.position.set(Math.cos(a) * .06, -.045, Math.sin(a) * .06); pivot.rotation.y = -a;
@@ -493,16 +562,30 @@ for (let i = 0; i < 3; i++) {
   b.addShape(new CANNON.Sphere(TIP_R * CS), new CANNON.Vec3(tx * CS, ty * CS, 0));
   b.fi = i; b.isClaw = true; world.addBody(b);
   const qa = new CANNON.Quaternion(); qa.setFromEuler(0, -a, 0);
-  fingerJ.push({ b, a, qa, pv: new CANNON.Vec3(Math.cos(a) * .06 * CS, -.045 * CS, Math.sin(a) * .06 * CS), h: null, ang: .15 });
+  fingerJ.push({ b, a, qa, pv: new CANNON.Vec3(Math.cos(a) * .06 * CS, -.045 * CS, Math.sin(a) * .06 * CS), h: null, ang: .15, tgt: .15, lim: PRONG_OPEN });
 }
 const headBody = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, material: matHard, shape: new CANNON.Sphere(.085 * CS),
   collisionFilterGroup: 2, collisionFilterMask: 1, allowSleep: false });
-headBody.isClaw = true; world.addBody(headBody); fingerPts.push({ obj: head, b: headBody });
+headBody.isClaw = true; world.addBody(headBody);
 for (const F of fingerJ) {
   F.h = new CANNON.HingeConstraint(headBody, F.b, { pivotA: F.pv, axisA: new CANNON.Vec3(-Math.sin(F.a), 0, Math.cos(F.a)),
     pivotB: new CANNON.Vec3(0, 0, 0), axisB: new CANNON.Vec3(0, 0, 1), collideConnected: false });
-  F.h.enableMotor(); F.h.setMotorMaxForce(OPEN_F); world.addConstraint(F.h);
+  F.h.enableMotor(); F.h.setMotorMaxForce(OPEN_T / 60); world.addConstraint(F.h);
 }
+// 갈래는 '경첩 축으로만 도는 물체': 풀이에서 옮겨지지도, 다른 축으로 돌지도 못함 (질량 무한대 + 경첩 축 방향 관성만).
+//  예전엔 보통 물체 + 경첩 제약이라, 인형이 세게 밀면 경첩이 통째로 밀려 축이 20°까지 틀어지고 인형이 갈래를 뚫고 지나갔음.
+//  자리·기울기는 스텝마다 머리에 맞춰 놓고(snapFingers), 풀이는 모터 힘과 닿는 힘으로 '얼마나 벌어지나'만 정함.
+for (const F of fingerJ) {
+  F.b.linearFactor.set(0, 0, 0); F.axW = new CANNON.Vec3(0, 0, 1); F.rel = 0;
+  for (const k of ['equationX', 'equationY', 'equationZ', 'rotationalEquation1', 'rotationalEquation2']) F.h[k].enabled = false;
+}
+solvePre = () => {
+  for (const F of fingerJ) {
+    const b = F.b, a = F.axW, e = b.invInertiaWorldSolve.elements, k = b.invInertia.z;
+    b.invMassSolve = 0;
+    e[0] = k * a.x * a.x; e[1] = e[3] = k * a.x * a.y; e[2] = e[6] = k * a.x * a.z; e[4] = k * a.y * a.y; e[5] = e[7] = k * a.y * a.z; e[8] = k * a.z * a.z;
+  }
+};
 // 손가락 각도 (머리 기준, +면 벌어짐)
 const _qi = new CANNON.Quaternion(), _qr = new CANNON.Quaternion(), _qp = new CANNON.Quaternion();
 function fingerAngle(F) {
@@ -512,12 +595,13 @@ function fingerAngle(F) {
 }
 // 모터: 목표 각도(claw.open)로 가려고 하되, 힘은 상태별 최대치까지만
 function driveFingers() {
-  const st = claw.state, f = st === 'close' ? CLOSE_F : gripping() ? HOLD_F : st === 'lower' ? LOWER_F : OPEN_F;
+  const st = claw.state, f = (st === 'close' ? CLOSE_T : gripping() ? HOLD_T : st === 'lower' ? LOWER_T : OPEN_T) * FIX;
   const vmax = st === 'drop' ? 2.5 : 6;              // 놓을 땐 천천히 벌림 (인형을 튕겨내지 않게)
   for (const F of fingerJ) {
     F.ang = fingerAngle(F);
+    F.tgt = st === 'lower' ? Math.min(claw.open, Math.max(0, F.lim)) : claw.open;
     F.h.setMotorMaxForce(f);
-    F.h.setMotorSpeed(Math.max(-vmax, Math.min(vmax, -8 * (claw.open - F.ang))));
+    F.h.setMotorSpeed(Math.max(-vmax, Math.min(vmax, -8 * (F.tgt - F.ang))));
   }
 }
 // 처음 자리: 머리 자세 기준으로 손가락을 놓음
@@ -527,35 +611,69 @@ function placeFingers() {
     qz.setFromEuler(0, 0, claw.open);
     headBody.quaternion.vmult(F.pv, F.b.position); F.b.position.vadd(headBody.position, F.b.position);
     headBody.quaternion.mult(F.qa.mult(qz), F.b.quaternion);
-    F.b.velocity.set(0, 0, 0); F.b.angularVelocity.set(0, 0, 0);
+    F.b.velocity.set(0, 0, 0); F.b.angularVelocity.set(0, 0, 0); F.rel = 0; F.b.quaternion.vmult(_zL, F.axW);
   }
 }
 // 집게가 쥐고 있는 중인지 (오므리기·들기·옮기기·놓기 전 잠깐 멈춤)
 const DROP_WAIT = .5;
 const gripping = () => ['close', 'lift', 'return'].includes(claw.state) || (claw.state === 'drop' && claw.phaseT < DROP_WAIT);
-// cannon-es는 마찰 한도를 '무게'로만 계산함 → 쥐고 있을 때만 손가락-인형 마찰을 '집게가 누르는 힘'에 비례하게 바꿔 줌
-// (벌릴 때까지 바꾸면 쥐지도 않았는데 인형이 손가락에 들러붙음 / 벽·바닥까지 바꾸면 손가락이 벽에 붙음)
-{
-  const solve0 = world.solver.solve.bind(world.solver);
-  world.solver.solve = (dt, w) => {
-    if (!gripping()) return solve0(dt, w);
-    const grip = .6 * fingerJ[0].h.motorEquation.maxForce / (.25 * CS);
-    for (const fe of w.frictionEquations) {
-      if ((fe.bi.fi !== undefined) === (fe.bj.fi !== undefined) || fe.bi.mass === 0 || fe.bj.mass === 0) continue;
-      fe.maxForce = grip; fe.minForce = -grip;
-    }
-    return solve0(dt, w);
-  };
-}
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _qt = new CANNON.Quaternion(), _qc = new CANNON.Quaternion();
+// 머리(kinematic)를 화면의 집게 자세로: 한 스텝 뒤 그 자리·그 기울기에 닿도록 속도와 각속도를 줌
+//  (예전엔 기울기를 바로 덮어써서 각속도가 0 → 경첩 풀이가 머리 회전을 몰라 갈래가 한 박자씩 늦었음)
 function syncFingers(dt, teleport) {
   clawG.updateMatrixWorld(true);
-  for (const { obj, b } of fingerPts) {
-    obj.getWorldPosition(_v); obj.getWorldQuaternion(_q);
-    b.quaternion.set(_q.x, _q.y, _q.z, _q.w);
-    if (teleport) { b.position.set(_v.x, _v.y, _v.z); b.velocity.set(0, 0, 0); }
-    else b.velocity.set((_v.x - b.position.x) / dt, (_v.y - b.position.y) / dt, (_v.z - b.position.z) / dt);
+  const b = headBody; head.getWorldPosition(_v); head.getWorldQuaternion(_q);
+  if (teleport) { b.position.set(_v.x, _v.y, _v.z); b.quaternion.set(_q.x, _q.y, _q.z, _q.w); b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0); return; }
+  b.velocity.set((_v.x - b.position.x) / dt, (_v.y - b.position.y) / dt, (_v.z - b.position.z) / dt);
+  _qt.set(_q.x, _q.y, _q.z, _q.w); b.quaternion.conjugate(_qc); _qt.mult(_qc, _qt);      // 지금 자세 → 목표 자세 회전
+  if (_qt.w < 0) _qt.set(-_qt.x, -_qt.y, -_qt.z, -_qt.w);
+  const sn = Math.hypot(_qt.x, _qt.y, _qt.z), k = sn > 1e-9 ? 2 * Math.atan2(sn, _qt.w) / (sn * dt) : 0;
+  b.angularVelocity.set(_qt.x * k, _qt.y * k, _qt.z * k);
+}
+// 갈래를 머리에 맞춰 놓기. 스텝 전(slaveFingers): 머리의 새 속도를 따라가게 속도만. 스텝 뒤(snapFingers): 자리·기울기까지 정확히.
+//  갈래 것으로 남는 건 경첩 각도(F.ang)와 그 축으로 도는 속도(F.rel)뿐 → 화면의 갈래 = 실제 부딪치는 갈래
+const _r = new CANNON.Vec3(), _zL = new CANNON.Vec3(0, 0, 1), _q1 = new CANNON.Quaternion(), _q2 = new CANNON.Quaternion();
+function slaveFingers() {
+  const hb = headBody, hw = hb.angularVelocity;
+  for (const F of fingerJ) {
+    const b = F.b, a = F.axW;
+    hb.quaternion.vmult(F.pv, _r); hw.cross(_r, b.velocity); b.velocity.vadd(hb.velocity, b.velocity);
+    b.angularVelocity.set(hw.x + a.x * F.rel, hw.y + a.y * F.rel, hw.z + a.z * F.rel);
   }
+}
+function snapFingers() {
+  const hb = headBody, hw = hb.angularVelocity;
+  for (const F of fingerJ) {
+    const b = F.b, a = F.axW, w = b.angularVelocity;
+    F.rel = (w.x - hw.x) * a.x + (w.y - hw.y) * a.y + (w.z - hw.z) * a.z;
+    F.ang = fingerAngle(F);
+    hb.quaternion.vmult(F.pv, _r); hb.position.vadd(_r, b.position);
+    _q2.setFromAxisAngle(_zL, F.ang); hb.quaternion.mult(F.qa, _q1); _q1.mult(_q2, b.quaternion);
+    b.quaternion.vmult(_zL, a);
+    w.set(hw.x + a.x * F.rel, hw.y + a.y * F.rel, hw.z + a.z * F.rel);
+    hw.cross(_r, b.velocity); b.velocity.vadd(hb.velocity, b.velocity);
+    b.aabbNeedsUpdate = true; b.updateInertiaWorld(true);
+  }
+}
+// 집게가 받쳐지는 힘(N): 집게(머리·갈래)에 닿은 것들이 위로 미는 힘의 합 (풀이가 낸 실제 접촉 힘).
+//  집게 무게를 넘으면 줄이 느슨해져 더 안 내려감 (stepClaw 'lower')
+function clawLoad() {
+  let fy = 0;
+  for (const c of world.contacts) {
+    const ci = !!c.bi.isClaw, cj = !!c.bj.isClaw; if (ci === cj) continue;
+    fy += c.multiplier * (ci ? -c.ni.y : c.ni.y);
+  }
+  claw.load += (Math.max(0, fy) - claw.load) * .5;
+}
+const LIFT_ACC = 1.5;                               // 들어 올릴 때 줄 감는 가속 (m/s²)
+// 잠든 인형은 풀이에서 '꿈쩍 않는 벽'으로 취급됨 + 바로 닿은 것만 깨어남 → 집게가 누르면 밀려나지 못해 갈래가 파고들었음
+// → 집게가 내려와 쥐고 들어 올리는 동안 그 밑 더미는 깨워 둠 (멀리 있는 건 그대로 재움: 폰 속도)
+function wakeNear() {
+  const st = claw.state;
+  if (st !== 'lower' && st !== 'close' && !(st === 'lift' && claw.phaseT < 2.5)) return;
+  for (const P of plushes) { const b = P.body, p = b.position;
+    if (b.sleepState === 2 && p.y > claw.y - .75 && Math.hypot(p.x - claw.x, p.z - claw.z) < .5) b.wakeUp(); }
 }
 const _up = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0), _top = new THREE.Vector3(), _car = new THREE.Vector3();
 function updateClawVisual() {
@@ -661,22 +779,23 @@ const TAG_P = .35;
 const STRAP_BOUNDS = { x0: -MW / 2, x1: MW / 2, z0: -MD / 2, z1: MD / 2, hx1: HOLE.x1, hz0: HOLE.z0 };
 function addStrap(P, phys, s) {
   let top = phys[0]; for (const q of phys) if (q.y + q.r > top.y + top.r) top = q;   // 가장 높은 공 꼭대기에 꿰맴
-  P.strapAp = new CANNON.Vec3(top.x * s, (top.y + top.r * .97) * s, top.z * s);
-  const forced = AUTO && new URLSearchParams(location.search).get('strap');   // 시험용: 끈 종류 고정
+  P.strapAp = new CANNON.Vec3(top.x * s, (top.y + top.r) * s, top.z * s);
+  const sa = Math.random() * Math.PI; P.strapSide = new CANNON.Vec3(Math.cos(sa), 0, Math.sin(sa));   // 솔기 방향 (인형 몸 기준, 같이 돎)
+  const forced = AUTO && QS.get('strap');           // 시험용: 끈 종류 고정
   P.strap = makeStrap(scene, STRAP_TYPES.includes(forced) ? forced : STRAP_TYPES[Math.floor(Math.random() * STRAP_TYPES.length)], Math.random() < .5, STRAP_BOUNDS);
 }
-// 끈이 부딪칠 인형 공들 (매 스텝 한 번 계산: x,y,z,r 이어 붙인 배열)
+// 끈이 부딪칠 인형 공들 (매 스텝 한 번 계산: x,y,z,r,깨어있음 이어 붙인 배열)
 let strapSph = new Float32Array(0);
 const _sp = new CANNON.Vec3();
 function collectSpheres() {
   let m = 0; for (const P of plushes) m += P.body.shapes.length;
-  if (strapSph.length < m * 4) strapSph = new Float32Array(m * 4 + 64);
+  if (strapSph.length < m * 5) strapSph = new Float32Array(m * 5 + 80);
   let k = 0;
-  for (const P of plushes) { const b = P.body;
-    for (let i = 0; i < b.shapes.length; i++) { b.quaternion.vmult(b.shapeOffsets[i], _sp); strapSph[k++] = b.position.x + _sp.x; strapSph[k++] = b.position.y + _sp.y; strapSph[k++] = b.position.z + _sp.z; strapSph[k++] = b.shapes[i].radius || .05; } }
+  for (const P of plushes) { const b = P.body, aw = b.sleepState === 2 ? 0 : 1;
+    for (let i = 0; i < b.shapes.length; i++) { b.quaternion.vmult(b.shapeOffsets[i], _sp); strapSph[k++] = b.position.x + _sp.x; strapSph[k++] = b.position.y + _sp.y; strapSph[k++] = b.position.z + _sp.z; strapSph[k++] = b.shapes[i].radius || .05; strapSph[k++] = aw; } }
   return k;
 }
-const _near = [], _tips = [], _upL = new CANNON.Vec3(0, 1, 0), _N = new CANNON.Vec3();
+const _near = [], _tips = [], _upL = new CANNON.Vec3(0, 1, 0), _N = new CANNON.Vec3(), _Sd = new CANNON.Vec3();
 function stepStraps(h) {
   if (!plushes.some(P => P.strap)) return;
   const k = collectSpheres();
@@ -684,24 +803,27 @@ function stepStraps(h) {
   for (const F of fingerJ) { const t = F.b.pointToWorldFrame(TIP_L); _tips.push(t.x, t.y, t.z, TIP_R * CS); }
   for (const P of plushes) {
     if (!P.strap) continue;
-    const A = P.body.pointToWorldFrame(P.strapAp);
-    _near.length = 0;                                // 가까운 공만 (끈 길이 + 여유)
-    for (let j = 0; j < k; j += 4) { const dx = strapSph[j] - A.x, dy = strapSph[j + 1] - A.y, dz = strapSph[j + 2] - A.z; if (dx * dx + dy * dy + dz * dz < .2) _near.push(strapSph[j], strapSph[j + 1], strapSph[j + 2], strapSph[j + 3]); }
-    for (let j = 0; j < _tips.length; j += 4) { const dx = _tips[j] - A.x, dy = _tips[j + 1] - A.y, dz = _tips[j + 2] - A.z; if (dx * dx + dy * dy + dz * dz < .1) _near.push(_tips[j], _tips[j + 1], _tips[j + 2], _tips[j + 3]); }
+    const A = P.body.pointToWorldFrame(P.strapAp), R = P.strap.reach, hooked = hook && hook.P === P;
+    let stir = hooked || P.body.sleepState !== 2;    // 끈을 건드릴 만한 게 있나 (없고 끈도 멈췄으면 계산을 쉼)
+    _near.length = 0;                                // 가까운 공만 (끈이 닿을 수 있는 거리 + 공 반지름)
+    for (let j = 0; j < k; j += 5) { const dx = strapSph[j] - A.x, dy = strapSph[j + 1] - A.y, dz = strapSph[j + 2] - A.z, rr = R + strapSph[j + 3];
+      if (dx * dx + dy * dy + dz * dz < rr * rr) { _near.push(strapSph[j], strapSph[j + 1], strapSph[j + 2], strapSph[j + 3]); if (strapSph[j + 4]) stir = true; } }
+    for (let j = 0; j < _tips.length; j += 4) { const dx = _tips[j] - A.x, dy = _tips[j + 1] - A.y, dz = _tips[j + 2] - A.z, rr = R + _tips[j + 3];
+      if (dx * dx + dy * dy + dz * dz < rr * rr) { _near.push(_tips[j], _tips[j + 1], _tips[j + 2], _tips[j + 3]); stir = true; } }
+    if (!stir && P.strapRest > 30) continue;
     let tip = null;
-    if (hook && hook.P === P) {                      // 걸린 끈: 고리는 갈래 끝 공 윗면에 걸쳐짐, 키링은 링이 끝에 꿰어짐
-      tip = hook.F.b.pointToWorldFrame(TIP_L);
-      if (P.strap.type !== 'key') tip.y += TIP_R * CS + .003;
-    }
-    P.body.quaternion.vmult(_upL, _N);               // 꿰맨 자리의 바깥 방향 (인형이 굴러도 따라 돔)
-    P.strap.step(h, A, _near, tip, _N);
+    if (hooked) { tip = hook.F.b.pointToWorldFrame(TIP_L); tip.y += TIP_R * CS + .003; }   // 걸린 끈·링은 갈래 끝 공 윗면에 걸쳐짐
+    P.body.quaternion.vmult(_upL, _N);               // 꿰맨 자리의 바깥 방향·솔기 방향 (인형이 굴러도 따라 돎)
+    P.body.quaternion.vmult(P.strapSide, _Sd);
+    const mv = P.strap.step(h, A, _near, tip, _N, _Sd);
+    P.strapRest = mv < 2e-5 ? (P.strapRest || 0) + 1 : 0;
   }
 }
 // 두 점 사이가 len 보다 멀어지지 않게 당기기만 하는 끈 (걸린 고리)
 class Tether extends CANNON.Constraint {
   constructor(a, pA, b, pB, len, maxF = 1e3) {
     super(a, b); this.pA = pA; this.pB = pB; this.len = len;
-    const eq = this.eq = new CANNON.ContactEquation(a, b); eq.minForce = -maxF; eq.maxForce = 0; this.equations.push(eq);
+    const eq = this.eq = new CANNON.ContactEquation(a, b); eq.minForce = -maxF; eq.maxForce = 0; eq.rope = true; this.equations.push(eq);
     this._ra = new CANNON.Vec3(); this._rb = new CANNON.Vec3(); this._d = new CANNON.Vec3(); this.dist = 0;
   }
   update() {
@@ -756,20 +878,60 @@ const STOCK_N = 28, STOCK_MIN = 22;                // 인형 수 (사용자 요�
 const SLOTS = [];
 for (const x of [-.8, -.49]) for (const z of [-.56, -.19]) SLOTS.push([x, z]);
 for (const x of [-.17, .14, .45, .74]) for (const z of [-.56, -.19, .18, .55]) SLOTS.push([x < 0 && z > 0 ? -.1 : x, z]);
+// 겹치지 않게 놓기: (x,z)에서 다른 인형과 안 닿는 가장 낮은 높이를 찾아 거기 둠.
+//  (겹친 채로 생기면 꼬리가 남의 몸에 깊이 박혀, 접촉 힘끼리 맞버틴 채 굳어 버리는 일이 있었음 — 진짜 마찰로 바꾼 뒤 12번에 2번)
+const _own = [], _oth = [];
+function placeFree(P, x, z, yMin) {
+  const b = P.body; _own.length = _oth.length = 0; let low = 0;
+  for (let i = 0; i < b.shapes.length; i++) { b.quaternion.vmult(b.shapeOffsets[i], _sp); const r = b.shapes[i].radius; _own.push(_sp.x, _sp.y, _sp.z, r); low = Math.max(low, r - _sp.y); }
+  for (const Q of plushes) { if (Q === P || Q.gone) continue; const c = Q.body;
+    if (Math.hypot(c.position.x - x, c.position.z - z) > P.R + Q.R + .02) continue;
+    for (let i = 0; i < c.shapes.length; i++) { c.quaternion.vmult(c.shapeOffsets[i], _sp); _oth.push(c.position.x + _sp.x, c.position.y + _sp.y, c.position.z + _sp.z, c.shapes[i].radius); } }
+  let y = Math.max(yMin, low + .005);
+  for (; y < 1.75; y += .02) {
+    let hit = false;
+    for (let i = 0; i < _own.length && !hit; i += 4) for (let j = 0; j < _oth.length; j += 4) {
+      const dx = x + _own[i] - _oth[j], dy = y + _own[i + 1] - _oth[j + 1], dz = z + _own[i + 2] - _oth[j + 2], rr = _own[i + 3] + _oth[j + 3] + .006;
+      if (dx * dx + dy * dy + dz * dz < rr * rr) { hit = true; break; }
+    }
+    if (!hit) break;
+  }
+  b.position.set(x, y, z); b.previousPosition.copy(b.position); b.interpolatedPosition.copy(b.position); b.aabbNeedsUpdate = true;
+}
 function stock(n, fromTop) {
   const slots = [...SLOTS];
-  if (fromTop) {                                   // 보충: 아무 칸 위에서 떨어뜨림
-    slots.sort(() => Math.random() - .5);
-    for (let i = 0; i < n; i++) { const [x, z] = slots[i % slots.length]; addPlush(randomLv(), x + (Math.random() - .5) * .1, 1.5 + (i % 2) * .3, z + (Math.random() - .5) * .1); }
-    return;
-  }
-  // 처음엔 칸에 맞춰 겹치지 않게 배치
   for (let i = 0; i < n; i++) {
     if (i % slots.length === 0) slots.sort(() => Math.random() - .5);
-    const [x, z] = slots[i % slots.length];
-    addPlush(randomLv(), x + (Math.random() - .5) * .04, .25 + Math.floor(i / slots.length) * .55, z + (Math.random() - .5) * .04);
+    const [x, z] = slots[i % slots.length], j = fromTop ? .1 : .04;
+    const px = x + (Math.random() - .5) * j, pz = z + (Math.random() - .5) * j;
+    placeFree(addPlush(randomLv(), px, 3, pz), px, pz, fromTop ? 1.3 : 0);   // 보충은 위에서 떨어뜨림, 처음엔 바닥부터 차곡차곡
   }
 }
+// 안전망: 그래도 둘이 깊이 겹친 채 굳으면(세게 눌렸을 때 등) 0.5초마다 찾아서 몸 중심끼리 멀어지는 쪽으로 조금씩 떼어 줌
+const TANGLE = .03;
+let tangleN = 0;
+function untangle() {
+  if (++tangleN % 30) return;
+  const sph = plushes.map(P => { const b = P.body, a = [];
+    for (let i = 0; i < b.shapes.length; i++) { b.quaternion.vmult(b.shapeOffsets[i], _sp); a.push(b.position.x + _sp.x, b.position.y + _sp.y, b.position.z + _sp.z, b.shapes[i].radius); } return a; });
+  for (let i = 0; i < plushes.length; i++) for (let j = i + 1; j < plushes.length; j++) {
+    const A = plushes[i], B = plushes[j], pa = A.body.position, pb = B.body.position;
+    if (A.gone || B.gone || pa.distanceTo(pb) > A.R + B.R) continue;
+    let deep = 0; const sa = sph[i], sb = sph[j];
+    for (let u = 0; u < sa.length; u += 4) for (let v = 0; v < sb.length; v += 4) {
+      const d = sa[u + 3] + sb[v + 3] - Math.hypot(sa[u] - sb[v], sa[u + 1] - sb[v + 1], sa[u + 2] - sb[v + 2]); if (d > deep) deep = d; }
+    const key = A.body.id < B.body.id ? A.body.id * 4096 + B.body.id : B.body.id * 4096 + A.body.id;
+    if (deep < TANGLE) { tangled.delete(key); continue; }
+    const seen = (tangled.get(key) || 0) + 1; tangled.set(key, seen);
+    if (seen < 2) continue;                          // 잠깐 세게 부딪친 건 엔진이 알아서 풂 — 1초 넘게 그대로일 때만
+    let dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z; const L = Math.hypot(dx, dy, dz) || 1, m = Math.min(.03, deep) / 2 / L;
+    dx *= m; dy *= m; dz *= m;
+    pa.x -= dx; pa.y -= dy; pa.z -= dz; pb.x += dx; pb.y += dy; pb.z += dz;
+    for (const b of [A.body, B.body]) { b.wakeUp(); b.velocity.scale(.5, b.velocity); b.aabbNeedsUpdate = true; }
+    if (AUTO) console.warn('TANGLE', A.lv, B.lv, (deep * 100).toFixed(1) + 'cm');
+  }
+}
+const tangled = new Map();
 
 // ================= 소리 =================
 let ac = null;
@@ -887,12 +1049,9 @@ function dropTargetAt(x, z) {
   // 집게 바로 아래 가장 높은 물건 꼭대기 (손가락 끝이 물건 허리쯤까지 내려가게)
   const res = new CANNON.RaycastResult();
   world.raycastClosest(new CANNON.Vec3(x, CLAW_TOP, z), new CANNON.Vec3(x, -1, z), { skipBackfaces: true, collisionFilterMask: 1 }, res);
-  let t = Math.max(.34 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .07 * CS);
-  // 칸막이에 너무 붙어서 손가락을 벌릴 수 없는 자리면 칸막이 위에서 멈춤
-  if (openFor(x, z) < .25) t = Math.max(t, GUARD_H + .34 * CS);
-  return t;
+  return Math.max(.34 * CS, (res.hasHit ? res.hitPointWorld.y : 0) + .07 * CS);
 }
-// 칸막이까지 거리 → 손가락을 그만큼만 벌림 (손가락이 칸막이를 뚫지 않게)
+// 배출구 칸막이까지 거리 (칸막이 띠 안이면 0)
 function guardDist(x, z) {
   const rect = (x0, x1, z0, z1) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
   return Math.min(rect(HOLE.x1 - .12, HOLE.x1, HOLE.z0, HOLE.z1), rect(HOLE.x0, HOLE.x1, HOLE.z0, HOLE.z0 + .12));
@@ -903,16 +1062,37 @@ function prongReach(th) {
   for (let k = 0; k <= 12; k++) { const [x, y] = arcPt(k / 12); m = Math.max(m, x * Math.cos(th) - y * Math.sin(th)); }
   return .06 + m + PRONG_W;
 }
-function openFor(x, z) {
-  const r = guardDist(x, z) / CS - .01;
-  for (let th = PRONG_OPEN; th > 0; th -= .02) if (prongReach(th) <= r) return th;
-  return 0;
+// 갈래마다: 그 갈래가 뻗는 쪽으로 벽·칸막이에 안 닿는 가장 큰 벌림.
+//  벽 쪽을 향한 갈래만 접힘 (유리에 닿아 밀려 접히는 것과 같음). 세 갈래를 똑같이 줄이면 벽에서 25cm 안쪽(바닥의 절반)에서
+//  집게가 인형을 못 감싸고 위에 얹혀 버림 (실험: 48판 54%)
+const MIN_OPEN = .25;                                // 이보다 못 벌리면 쥘 수가 없음
+function fingerFree(F, x, z, th) {
+  const R = prongReach(th) * CS + .01, dx = Math.cos(F.a), dz = Math.sin(F.a);
+  if (Math.abs(x + dx * R) > MW / 2 || Math.abs(z + dz * R) > MD / 2) return false;
+  if (guardDist(x, z) > R + .012) return true;
+  for (let r = Math.min(R, .06 * CS); ; r = Math.min(R, r + .02)) { if (guardDist(x + dx * r, z + dz * r) < .012) return false; if (r >= R) return true; }
+}
+function fingerOpen(F, x, z) { for (let th = PRONG_OPEN; th > -.001; th -= .02) if (fingerFree(F, x, z, th)) return Math.max(0, th); return -1; }
+function openFor(x, z) { return Math.min(...fingerJ.map(F => fingerOpen(F, x, z))); }
+// 어느 갈래가 MIN_OPEN 도 못 벌릴 만큼 벽·칸막이에 붙었으면: 내려가기 전에 집게(레일 위 수레)가 그 갈래 반대쪽으로 살짝 비켜남
+//  예전엔 그 자리에선 칸막이 위에서 멈추고 허공을 쥐었음 — 칸막이에서 17cm 안쪽은 전부 '헛손질 구역'이었음
+//  (줄 각도를 밀면 진자라 도로 돌아옴 → 수레 자체를 옮김)
+function fingerLimits() { let tight = false; for (const F of fingerJ) { F.lim = fingerOpen(F, claw.x, claw.z); if (F.lim < MIN_OPEN - .005) tight = true; } return tight; }
+function shyAway(dt) {
+  if (guardDist(claw.x, claw.z) <= 0) return false;  // 칸막이 바로 위면 어느 쪽으로도 못 비킴 → 위에서 멈춤
+  let sx = 0, sz = 0;
+  for (const F of fingerJ) if (F.lim < MIN_OPEN - .005) { sx -= Math.cos(F.a); sz -= Math.sin(F.a); }
+  const g = Math.hypot(sx, sz); if (g < .01) return false;
+  const k = .3 * dt / g, ox = claw.cx, oz = claw.cz;
+  claw.cx = Math.max(-.85, Math.min(.85, claw.cx + sx * k)); claw.cz = Math.max(-.65, Math.min(.62, claw.cz + sz * k));
+  claw.x += claw.cx - ox; claw.z += claw.cz - oz;
+  return Math.abs(claw.cx - ox) + Math.abs(claw.cz - oz) > 1e-5;   // 레일 끝이라 더 못 비키면 그만 기다림
 }
 let round = 0;
 function beginDrop() {
-  round++; claw.early = null;
+  round++; claw.early = null; claw.load = claw.block = claw.shyT = 0;
   claw.state = 'lower'; setGuide('내려가요… 잡기!를 누르면 바로 오므려요'); sfx.drop();
-  claw.open = Math.max(.25, openFor(claw.x, claw.z));
+  claw.open = PRONG_OPEN;                            // 벽·칸막이 쪽 갈래는 driveFingers 가 닿지 않을 만큼만 벌림 (F.lim)
 }
 // 이번 판에 집게 손가락이 직접 건드린 인형 표시 (이것만 당첨 인정)
 function markTouched() {
@@ -925,6 +1105,7 @@ function markTouched() {
 }
 // 더 못 내려가는지 판단 (실제 기계에서 줄이 느슨해지는 순간)
 //  1) 집게 머리(몸통)가 물건 위에 얹힘  2) 손가락이 바닥·칸막이에 닿음  3) 손가락 두 개 이상이 크게 꺾여 걸림
+//  4) 집게 무게만큼 받쳐진 채 0.3초 (stepClaw 의 'press')
 // 손가락 끝이 물건을 살짝 스치는 정도로는 멈추지 않음 (헐렁한 손가락이 밀려나며 계속 내려감)
 function landed() {
   if (claw.y > CLAW_TOP - .1) return null;
@@ -936,7 +1117,7 @@ function landed() {
     if (me === headBody) return 'head';
     if (other.type === CANNON.Body.STATIC) return 'floor';
   }
-  if (fingerJ.filter(F => F.ang > claw.open + .45).length >= 2) return 'jam';
+  if (fingerJ.filter(F => F.ang > F.tgt + .45).length >= 2) return 'jam';
   return null;
 }
 // 지금 집게에 매달려 올라온 물건 (안내 문구용)
@@ -957,10 +1138,14 @@ function stepClaw(dt) {
       break;
     }
     case 'lower': {
-      const target = dropTargetAt(claw.x, claw.z);
-      claw.y = Math.max(target, claw.y - .6 * dt);
-      const why = claw.y <= target + .001 ? 'depth' : landed();
-      if (why) { claw.state = 'close'; claw.phaseT = 0; setButtons(); if (location.search.includes('auto')) console.warn('STOP', why, claw.y.toFixed(2)); }
+      // 갈래를 벌릴 수 없을 만큼 칸막이·벽에 붙은 자리면 칸막이 위에서 기다리며 옆으로 비켜남 (끝내 못 비키면 거기서 오므림)
+      const tight = fingerLimits(), shy = tight && shyAway(dt) && (claw.shyT += dt) < 1.5;
+      const target = tight ? Math.max(dropTargetAt(claw.x, claw.z), GUARD_H + .34 * CS) : dropTargetAt(claw.x, claw.z);
+      const k = Math.max(0, 1 - claw.load / CLAW_W);     // 받쳐진 만큼 느려짐 (집게 무게를 다 받치면 줄이 느슨해져 멈춤)
+      claw.y = Math.max(target, claw.y - .6 * dt * k);
+      claw.block = k < .25 ? claw.block + dt : Math.max(0, claw.block - dt * .5);
+      const why = claw.y <= target + .001 ? (shy ? null : 'depth') : landed() || (claw.block > .3 ? 'press' : null);
+      if (why) { claw.state = 'close'; claw.phaseT = 0; setButtons(); if (AUTO) console.warn('STOP', why, claw.y.toFixed(2)); }
       break;
     }
     case 'close':                                  // 끝까지 오므리려 함 — 물건에 막히면 모터 힘만큼만 누름
@@ -969,11 +1154,12 @@ function stepClaw(dt) {
         let a = 0; for (const F of fingerJ) a += F.ang; a /= fingerJ.length;
         claw.y = Math.min(CLAW_TOP, claw.early.y + Math.max(0, tipLY(claw.early.a) - tipLY(a)));
       }
-      if (claw.phaseT > 1.0) { sfx.grab(); vib(20); claw.state = 'lift'; setGuide('올라가요…'); }
+      if (claw.phaseT > 1.0) { sfx.grab(); vib(20); claw.state = 'lift'; claw.vy = 0; setGuide('올라가요…'); }
       break;
     case 'lift':
       claw.phaseT += dt;
-      claw.y = Math.min(CLAW_TOP, claw.y + .45 * dt);
+      claw.vy = Math.min(.45, (claw.vy || 0) + LIFT_ACC * dt);        // 줄을 서서히 감기 시작 (갑자기 홱 당기면 쥔 인형이 털려 나감)
+      claw.y = Math.min(CLAW_TOP, claw.y + claw.vy * dt);
       if (claw.y >= CLAW_TOP) { claw.state = 'return'; setGuide(carried() ? '배출구로 가져가요…' : '아까워요…'); }
       break;
     case 'return': {
@@ -1001,23 +1187,23 @@ function stepClaw(dt) {
   swing(dt, accX, accZ);
 }
 let pendingWin = false, startAt = performance.now(), playEnd = -1e9;
-const inPlay = () => ['lower', 'close', 'lift', 'return', 'drop'].includes(claw.state) || performance.now() - playEnd < 3000;
+const inPlay = () => claw.state !== 'move' || performance.now() - playEnd < 3000;   // 레버로 움직이는 동안만 빼고 (끝난 뒤 쉬는 동안 칸막이에서 미끄러져 들어간 것도 당첨)
 function checkWins() {
   for (const P of [...plushes]) {
     const p = P.body.position;
     if (P.gone) { if (p.y < -.9 || !isFinite(p.y) || performance.now() - P.gone > 4000) removePlush(P); continue; }   // 배출구 통로 속으로 떨어지는 중 → 깊이 들어가면 치움
-    if (location.search.includes('auto') && !isFinite(p.x + p.y + p.z)) console.warn('NAN', P.lv, claw.state);
-    if (location.search.includes('auto') && !P.seen && p.x < HOLE.x1 && p.z > HOLE.z0) { P.seen = 1; console.warn('ENTER', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2), P.body.velocity.y.toFixed(2)); }
-    if (p.y < -.15 && location.search.includes('auto')) console.warn('FALL', P.lv, claw.state, p.x.toFixed(2), p.z.toFixed(2), (performance.now() - startAt).toFixed(0));
+    if (AUTO && !isFinite(p.x + p.y + p.z)) console.warn('NAN', P.lv, claw.state);
+    if (AUTO && !P.seen && p.x < HOLE.x1 && p.z > HOLE.z0) { P.seen = 1; console.warn('ENTER', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2), P.body.velocity.y.toFixed(2)); }
+    if (p.y < -.15 && AUTO) console.warn('FALL', P.lv, claw.state, p.x.toFixed(2), p.z.toFixed(2), (performance.now() - startAt).toFixed(0));
     const inHole = p.x < HOLE.x1 + .02 && p.z > HOLE.z0 - .02;   // 배출구 구멍 전체 (바닥 아래에선 칸막이 밑까지 뚫려 있음)
     if (p.y < -.02 && !inHole) {                   // 배출구 아닌 곳에서 바닥 밑으로 파고들면 더미 위로 되돌림
       if (AUTO) console.warn('RESCUE', P.lv, claw.state, p.x.toFixed(2), p.y.toFixed(2), p.z.toFixed(2));
       P.body.position.set(Math.min(.8, Math.max(-.2, p.x)), 1.3, Math.min(.55, Math.max(-.55, p.z)));
       P.body.velocity.set(0, 0, 0); P.body.angularVelocity.set(0, 0, 0); P.body.wakeUp();
     }
-    // 한 판 하는 중(과 끝나고 3초)에 배출구로 들어간 건 실제 기계처럼 다 당첨 — 집게가 밀어서 칸막이 너머로 넘어간 것도.
+    // 한 판 하는 중과 끝난 뒤 쉬는 동안 배출구로 들어간 건 실제 기계처럼 다 당첨 — 집게가 밀어서 칸막이 너머로 넘어간 것도.
     // 단, 이번 판 끝에 막 보충된 인형은 집게가 건드린 것만 (보충하다 저절로 굴러 들어간 걸 주지 않게)
-    else if (p.y < -.15) { P.gone = performance.now(); if (inPlay() && (P.round === round || P.born < round)) win(P); else if (location.search.includes('auto')) console.warn('SPILL', P.lv); }   // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
+    else if (p.y < -.15) { P.gone = performance.now(); if (inPlay() && (P.round === round || P.born < round)) win(P); else if (AUTO) console.warn('SPILL', P.lv); }   // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
     else if (p.y < -2 || Math.abs(p.x) > 1.3 || Math.abs(p.z) > 1.1) { console.warn('lost', P.lv, p.x, p.y, p.z); removePlush(P); }          // 혹시 밖으로 빠지면 정리
   }
 }
@@ -1129,7 +1315,7 @@ function updateCamera(dt) {
 function limitSpeed() {                            // 너무 세게 튕기지 않게 속도 제한
   for (const P of plushes) {
     const v = P.body.velocity, sp = v.length();
-    if (sp > 2.5) v.scale(2.5 / sp, v);
+    if (sp > 3.5) v.scale(3.5 / sp, v);
     const w = P.body.angularVelocity, ws = w.length();
     if (ws > 12) w.scale(12 / ws, w);
   }
@@ -1164,7 +1350,7 @@ function contactInfo() {
 }
 
 // ================= 루프 =================
-const AUTO = location.search.includes('auto'); let frameN = 0;
+let frameN = 0;
 const TICK = +(new URLSearchParams(location.search).get('tick') || 16);
 const raf = AUTO ? (f => setTimeout(() => f(performance.now()), TICK)) : requestAnimationFrame.bind(window);   // 자동 테스트용
 let last = performance.now(), acc = 0;
@@ -1217,11 +1403,14 @@ function animateFx(dt) {
 function tick(h) {
   tickN++;
   stepClaw(h);
-  updateClawVisual(); syncFingers(h);
+  updateClawVisual(); syncFingers(h); slaveFingers();
+  wakeNear();
   driveFingers();
   limitSpeed();
+  gripMu = gripping() ? GRIP_MU : claw.state === 'lower' ? LOWER_MU : 0;
   const info = AUTO ? contactInfo() : '';
   world.step(h);
+  snapFingers(); clawLoad(); untangle();
   if (!physOK()) { const bad = healPhysics(); if (AUTO) console.warn('FINGER NAN', bad, claw.state, claw.x.toFixed(2), claw.y.toFixed(2), claw.z.toFixed(2), 'open', claw.open.toFixed(2), info); }
   bumpClaw();
   if (claw.state === 'close' || (claw.state === 'lift' && claw.phaseT < 1.4)) tryHook();
@@ -1232,7 +1421,8 @@ function tick(h) {
 function loop(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   if (dt > 0) {
-    acc += dt; let n = 0;
+    acc += !AUTO && Math.abs(dt - FIX) < .0015 ? FIX : dt;   // 60Hz 화면: 프레임마다 딱 한 스텝 (시간이 조금씩 어긋나 0스텝·2스텝이 섞이면 움찔거려 보임)
+    let n = 0;
     while (acc >= FIX && n < 5) { acc -= FIX; n++; tick(FIX); }
     if (n === 5) acc = 0;                           // 너무 밀렸으면 따라잡지 않고 버림
     for (const P of plushes) {
@@ -1241,7 +1431,7 @@ function loop(now) {
     }
     updateClawVisual();
     updateCamera(dt); animateFx(dt); watchPerf(dt);
-    if (!AUTO || ++frameN % 8 === 0) render();   // 자동 테스트 땐 가끔만 그림
+    if (!AUTO || (++frameN % 8 === 0 && !QS.has('nr'))) render();   // 자동 테스트 땐 가끔만 그림 (&nr = 아예 안 그림)
   }
   raf(loop);
 }
@@ -1252,12 +1442,12 @@ refillCoins(); updateHud(); setButtons(); applyQuality();
 setGuide('인형을 채우는 중…'); updateCamera(0); render();
 await prepareDinos(!AUTO);                         // 봉제인형 모양 만들기 (Worker 여럿이 동시에. 자동 테스트는 순서대로)
 stock(STOCK_N, false);
-const settle = n => { for (let i = 0; i < n; i++) { limitSpeed(); world.step(1 / 60); } for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P); };   // 쌓다가 저절로 빠진 건 치움
+const settle = n => { for (let i = 0; i < n; i++) { limitSpeed(); world.step(1 / 60); untangle(); } for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P); };   // 쌓다가 저절로 빠진 건 치움
 settle(300);
 for (let k = 0; k < 2 && plushes.length < STOCK_N; k++) { stock(STOCK_N - plushes.length, true); settle(200); }   // 낮은 칸막이 너머로 빠진 만큼 다시 채움
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
-window.__claw = { claw, plushes, insertCoin, beginDrop, dropNow, getHook: () => hook, TIP_L, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera };   // 테스트용
+window.__claw = { claw, plushes, insertCoin, beginDrop, dropNow, getHook: () => hook, TIP_L, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera, openFor, guardDist };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>

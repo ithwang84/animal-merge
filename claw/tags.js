@@ -7,17 +7,18 @@ import { canvasTex } from './arcade.js';
 
 const SIGN = '"Black Han Sans", "Do Hyeon", sans-serif';
 export const STRAP_TYPES = ['ball', 'cord', 'key'];
-//  n: 점 수, len: 끈 길이(고리면 둘레), r: 굵기(충돌), loop: 양 끝이 인형에 붙은 고리인지,
-//  stiff: 둥근 고리 모양으로 돌아가려는 힘(스텝마다 비율), lean: 고리가 옆으로 눕는 최대 각도(rad)
-//  스웨이드 끈은 빳빳해서 고리가 서 있고(구멍이 열림), 볼체인은 흐물흐물 처짐
+//  n: 점 수, len: 끈 길이(고리면 둘레), r: 굵기(충돌), loop: 양 끝이 인형에 붙은 고리인지
+//  shape: 원래 모양(물방울 고리)으로 돌아가려는 세기(스텝마다 비율, 빳빳한 끈만), fold: 이보다 날카롭게는 안 접힘,
+//  grav: 무게감(빳빳함에 견줘 가벼운 끈은 작게 → 덜 처짐)
 const SPEC = {
-  ball: { n: 26, len: .17, r: .003, loop: true, stiff: .1, lean: 1.2 },    // 볼체인 (둘레 17cm) 흐물흐물
-  cord: { n: 22, len: .24, r: .0035, loop: true, stiff: .3, lean: .75 },   // 스웨이드 끈 고리 (둘레 24cm) 조금 빳빳
-  key: { n: 5, len: .045, r: .003, loop: false },                           // 키링: 작은 사슬 4.5cm + 끝에 열고 닫는 링
+  ball: { n: 26, len: .17, r: .003, loop: true, fold: .75 },                          // 볼체인 (둘레 17cm) 흐물흐물
+  cord: { n: 22, len: .24, r: .0035, loop: true, fold: .8, shape: .1, grav: .5 },      // 스웨이드 끈 고리 (둘레 24cm) 조금 빳빳해서 서 있음
+  key: { n: 5, len: .045, r: .003, loop: false },                                      // 키링: 작은 사슬 4.5cm + 끝에 열고 닫는 링
 };
 export const KEY_R = .021;                            // 키링 링 반지름 (갈래 끝 공 3.4cm가 지나갈 만큼)
-const LEG_A = .45;                                    // 고리 두 다리가 솔기에서 벌어져 나오는 각도 (rad)
+const LEG_A = .7;                                     // 끈 고리 두 다리가 솔기에서 벌어져 나오는 각도 (rad)
 const HOLE_MIN_AREA = .0012, HOLE_MARGIN = .003;      // 갈래 끝이 지나갈 만큼 고리 구멍이 열려 있어야 걸림
+const ITERS = 8, DAMP = .985, FRICTION = .6;          // 한 스텝에 맞추는 횟수 / 공기 저항 / 닿은 점이 덜 미끄러지는 정도
 
 // ---- 재질·모양 (모두 같이 씀)
 const chrome = new THREE.MeshStandardMaterial({ color: 0xe4e7ee, metalness: 1, roughness: .16 });
@@ -70,9 +71,27 @@ function segMatrix(a, b, out) {
 }
 
 // ---- 끈 하나 만들기. bounds: 기계 안쪽 경계와 배출구(바닥 없음)
+//  흉내 물리(위치 기반): 점마다 중력·관성 → [길이 맞추기 → 덜 꺾이게 → 충돌]을 여러 번 → 마지막엔 길이부터
+//  (줄은 늘어나지 않는 게 먼저: 인형 사이에 끼면 길게 늘어나는 대신 조금 파묻힘)
 export function makeStrap(scene, type, withCard, bounds) {
   const S = SPEC[type], n = S.n, seg = S.len / (n - 1);
-  const P = Array.from({ length: n }, () => new THREE.Vector3()), Q = Array.from({ length: n }, () => new THREE.Vector3());
+  const np = S.loop ? n : n + 1;                    // 키링: 사슬 끝 뒤에 '링 반대쪽 끝' 점 하나 더 (링 = 길이 2R 막대처럼)
+  const P = Array.from({ length: np }, () => new THREE.Vector3()), Q = Array.from({ length: np }, () => new THREE.Vector3());
+  const SL = new Float32Array(np - 1).fill(seg); if (!S.loop) SL[n - 1] = 2 * KEY_R;
+  const fixedF = new Uint8Array(np), hitF = new Uint8Array(np);
+  const m = n - 1, Rr = seg / (2 * Math.sin(Math.PI / m));
+  // 빳빳한 끈 고리의 원래 모양 = 물방울: 솔기에서 곧은 다리 둘이 ±LEG_A 로 나와 둥근 호로 이어짐 (tx = 솔기 방향, ty = 바깥 방향)
+  let tx = null, ty = null;
+  if (S.shape) {
+    tx = new Float32Array(n); ty = new Float32Array(n);
+    const ta = Math.tan(LEG_A), turn = Math.PI + 2 * LEG_A, leg = S.len / (2 + ta * turn), rho = leg * ta, cy = leg * Math.cos(LEG_A) + rho * Math.sin(LEG_A);
+    for (let i = 0; i < n; i++) {
+      const s = i * seg;
+      if (s <= leg) { tx[i] = s * Math.sin(LEG_A); ty[i] = s * Math.cos(LEG_A); }
+      else if (s >= S.len - leg) { tx[i] = -(S.len - s) * Math.sin(LEG_A); ty[i] = (S.len - s) * Math.cos(LEG_A); }
+      else { const th = -LEG_A + (s - leg) / rho; tx[i] = rho * Math.cos(th); ty[i] = cy + rho * Math.sin(th); }
+    }
+  }
   const root = new THREE.Group(); scene.add(root);
   let beads = null, cyl = null, joints = null, links = null, tube = null, ring = null, swivel = null, nBeads = 0;
   if (type === 'ball') {
@@ -89,120 +108,151 @@ export function makeStrap(scene, type, withCard, bounds) {
     const gate = new THREE.Mesh(gateGeo, chrome); gate.position.set(KEY_R * .97, 0, 0); ring.add(gate);   // 링 여닫이 부분
     root.add(ring);
   }
-  // 종이 택: 꿰맨 자리에 매달려 흔들림
-  let card = null; const B = new THREE.Vector3(), Bp = new THREE.Vector3(); let cardInit = false;
+  // 종이 택: 꿰맨 자리에 매달려 흔들리고 인형 겉에 얹힘
+  let card = null; const B = new THREE.Vector3(), Bq = new THREE.Vector3(), cardN = new THREE.Vector3(0, 0, 1); let cardInit = false;
   if (withCard) {
     const [mf, mb] = cardMaterials(); card = new THREE.Group();
     const f = new THREE.Mesh(cardGeo, mf), b = new THREE.Mesh(cardGeo, mb); b.rotation.y = Math.PI; f.position.z = .0006; b.position.z = -.0006; f.castShadow = true;
     card.add(f, b); root.add(card);
   }
-  let pin = -1, inited = false;
-  const ringN = new THREE.Vector3(1, 0, 0), ringC = new THREE.Vector3(), keyPin = new THREE.Vector3(), lastTip = new THREE.Vector3();
+  let pin = -1, inited = false, calm = 0;
+  const ringN = new THREE.Vector3(1, 0, 0), ringC = new THREE.Vector3();
   const rotX90 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2), rotY90 = new THREE.Quaternion().setFromAxisAngle(_up, Math.PI / 2);
-  // 고리: 두 다리가 솔기(A)에서 인형 바깥(N) 쪽으로 조금 벌어져 나옴. side = 고리 면 방향(고리가 돌아가면 따라감)
-  const side = new THREE.Vector3(), L1 = new THREE.Vector3(), L2 = new THREE.Vector3(), Nv = new THREE.Vector3(0, 1, 0), aimV = new THREE.Vector3();
-  // 고리 원래 모양: 다리 두 점(간격 2·seg·sin LEG_A) 사이를 잇는 원호 (둘레 = len - 2seg) → 반지름 ringR, 벌어진 각 ringD
-  let ringR = (S.len - 2 * seg) / (2 * Math.PI), ringD = 0;
-  for (let k = 0; k < 8; k++) { ringD = Math.asin(Math.min(1, seg * Math.sin(LEG_A) / ringR)); ringR = (S.len - 2 * seg) / (2 * Math.PI - 2 * ringD); }
-  const ringCos = new Float32Array(n), ringSin = new Float32Array(n);   // 점마다 원 위 각도 (미리 계산)
-  for (let i = 1; i < n - 1; i++) { const th = ringD + (i - 1) / (n - 3) * (2 * Math.PI - 2 * ringD); ringCos[i] = Math.cos(th); ringSin[i] = Math.sin(th); }
+  // 고리 두 다리: 솔기(A)에서 인형 바깥(Nv) 쪽으로 ±LEG_A 벌어져 나옴. side = 솔기 방향(인형에 붙어 같이 돎)
+  const side = new THREE.Vector3(1, 0, 0), L1 = new THREE.Vector3(), L2 = new THREE.Vector3(), Nv = new THREE.Vector3(0, 1, 0), aimV = new THREE.Vector3();
 
-  function reset(A, N) {        // 꿰맨 자리 위로 세운 모양에서 시작 (곧 처짐)
-    if (N) Nv.set(N.x, N.y, N.z);
-    if (S.loop) {
-      const rc = S.len / (2 * Math.PI), ang = Math.random() * Math.PI;
-      side.set(Math.cos(ang), 0, Math.sin(ang)); side.addScaledVector(Nv, -Nv.dot(side)).normalize();
-      for (let i = 0; i < n; i++) { const t = i / (n - 1) * Math.PI * 2; P[i].copy(A).addScaledVector(side, Math.sin(t) * rc).addScaledVector(Nv, (1 - Math.cos(t)) * rc); }
-    } else for (let i = 0; i < n; i++) P[i].copy(A).addScaledVector(Nv, i * seg);
-    for (let i = 0; i < n; i++) Q[i].copy(P[i]);
-    inited = true; cardInit = false;
+  function frame(N, Sd) {
+    if (N && isFinite(N.x + N.y + N.z)) Nv.set(N.x, N.y, N.z).normalize();
+    if (Sd && isFinite(Sd.x + Sd.y + Sd.z)) side.set(Sd.x, Sd.y, Sd.z);
+    side.addScaledVector(Nv, -side.dot(Nv)); if (side.lengthSq() < 1e-6) side.set(Nv.y, -Nv.x, 0); side.normalize();
   }
-  // 한 스텝: 중력·관성 → (고리는 둥근 모양 쪽으로) → 길이 맞추기 → 인형(공)·갈래 끝·바닥·벽에 안 파고들게
-  //  A: 꿰맨 자리, N: 그 자리의 바깥 방향(인형이 굴러도 따라 돔), tip: 걸렸을 때 그 갈래 끝
-  function step(h, A, spheres, tip, N) {
-    if (!isFinite(A.x + A.y + A.z)) return;
-    if (N && isFinite(N.x + N.y + N.z)) Nv.set(N.x, N.y, N.z);
+  function reset(A, N, Sd) {    // 꿰맨 자리 위로 세운 모양에서 시작 (곧 처짐)
+    frame(N, Sd);
+    if (tx) for (let i = 0; i < n; i++) P[i].copy(A).addScaledVector(side, tx[i]).addScaledVector(Nv, ty[i]);
+    else if (S.loop) for (let i = 0; i < n; i++) { const t = i / (n - 1) * Math.PI * 2; P[i].copy(A).addScaledVector(side, Math.sin(t) * Rr).addScaledVector(Nv, (1 - Math.cos(t)) * Rr); }
+    else { let d = 0; for (let i = 0; i < np; i++) { P[i].copy(A).addScaledVector(Nv, d).addScaledVector(side, d * .3); d += SL[i] || 0; } }
+    for (let i = 0; i < np; i++) Q[i].copy(P[i]);
+    inited = true; cardInit = false; calm = 0;
+  }
+  // 두 점 사이 거리를 L 로 (k = 세기 0~1, lo = true 면 L 보다 가까울 때만 벌림)
+  function link(i, j, L, k, lo) {
+    const fa = fixedF[i], fb = fixedF[j]; if (fa && fb) return;
+    const a = P[i], b = P[j], dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d < 1e-7 || (lo && d >= L)) return;
+    const c = (d - L) / d * k;
+    if (fa) { b.x -= dx * c; b.y -= dy * c; b.z -= dz * c; }
+    else if (fb) { a.x += dx * c; a.y += dy * c; a.z += dz * c; }
+    else { const h = c * .5; a.x += dx * h; a.y += dy * h; a.z += dz * h; b.x -= dx * h; b.y -= dy * h; b.z -= dz * h; }
+  }
+  // 고정된 곳에서 줄을 따라 잰 길이보다 멀리는 못 감 (매달린 줄이 무게로 늘어나 보이는 걸 막음)
+  const pathA = new Float32Array(np);               // 꿰맨 자리에서 줄을 따라 잰 길이 (고리는 가까운 쪽으로)
+  { let d = 0; for (let i = 0; i < np; i++) { pathA[i] = d; d += SL[i] || 0; } if (S.loop) for (let i = 0; i < n; i++) pathA[i] = Math.min(i, n - 1 - i) * seg; }
+  function clampTo(p, c, L) {
+    const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z, d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 > L * L) { const k = L / Math.sqrt(d2); p.x = c.x + dx * k; p.y = c.y + dy * k; p.z = c.z + dz * k; }
+  }
+  function reachLimit(A, pinPt) {
+    for (let i = 1; i < np; i++) {
+      if (fixedF[i]) continue;
+      clampTo(P[i], A, pathA[i]);
+      if (pinPt) { let d = 0; const a = Math.min(i, pin), b = Math.max(i, pin); for (let k = a; k < b; k++) d += SL[k]; clampTo(P[i], pinPt, d); }
+    }
+  }
+  // 점 하나를 공들·바닥·벽 밖으로. 닿았으면 true (_hn 에 마지막으로 닿은 면 방향)
+  const _hn = new THREE.Vector3();
+  function pushOut(p, r, spheres) {
+    let hit = false;
+    for (let j = 0; j < spheres.length; j += 4) {
+      const dx = p.x - spheres[j], dy = p.y - spheres[j + 1], dz = p.z - spheres[j + 2], rr = spheres[j + 3] + r, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < rr * rr && d2 > 1e-10) { const d = Math.sqrt(d2), k = rr / d; p.x = spheres[j] + dx * k; p.y = spheres[j + 1] + dy * k; p.z = spheres[j + 2] + dz * k; _hn.set(dx / d, dy / d, dz / d); hit = true; }
+    }
+    const bd = bounds;
+    if (!(p.x < bd.hx1 && p.z > bd.hz0) && p.y < r && p.y > -.3) { p.y = r; _hn.set(0, 1, 0); hit = true; }   // 바닥 (배출구 위는 없음)
+    if (p.x < bd.x0 + r) p.x = bd.x0 + r; else if (p.x > bd.x1 - r) p.x = bd.x1 - r;
+    if (p.z < bd.z0 + r) p.z = bd.z0 + r; else if (p.z > bd.z1 - r) p.z = bd.z1 - r;
+    return hit;
+  }
+  // 한 스텝.  A: 꿰맨 자리, N: 그 자리의 바깥 방향, Sd: 솔기 방향(둘 다 인형이 굴러도 따라 돎), tip: 걸렸을 때 걸쳐질 자리
+  //  돌려주는 값: 이번 스텝에 가장 많이 움직인 점의 거리 (가만히 있는지 알아보려고)
+  function step(h, A, spheres, tip, N, Sd) {
+    if (!isFinite(A.x + A.y + A.z)) return 0;
+    frame(N, Sd);
     if (!inited) reset(A);
-    const g = 9.8 * h * h;
-    for (let i = 0; i < n; i++) {
+    const g = 9.8 * h * h * (S.grav || 1);
+    for (let i = 0; i < np; i++) {
       const p = P[i], q = Q[i];
-      const vx = (p.x - q.x) * .985, vy = (p.y - q.y) * .985, vz = (p.z - q.z) * .985;
+      const vx = (p.x - q.x) * DAMP, vy = (p.y - q.y) * DAMP, vz = (p.z - q.z) * DAMP;
       q.copy(p); p.x += vx; p.y += vy - g; p.z += vz;
     }
-    let pinPt = null;
-    if (pin >= 0 && tip) {
-      if (type === 'key') {                          // 링이 갈래 끝에 걸쳐짐 → 사슬 끝은 링 반대쪽(갈래 끝에서 2R)
-        _b.subVectors(A, tip); const l = _b.length(); _b.multiplyScalar(l > 1e-6 ? 1 / l : 0);
-        keyPin.copy(tip).addScaledVector(_b, 2 * KEY_R); pinPt = keyPin; lastTip.copy(tip);
-      } else pinPt = tip;
+    const pinPt = pin >= 0 && tip ? tip : null;
+    fixedF.fill(0); fixedF[0] = 1; hitF.fill(0);
+    if (S.loop) fixedF[n - 1] = 1;
+    if (tx) {                                        // 빳빳한 끈: 솔기에 꿰맨 첫 마디는 인형에 붙어 있고, 나머지는 원래 모양 쪽으로 살짝 당겨짐
+      fixedF[1] = fixedF[n - 2] = 1;
+      L1.copy(A).addScaledVector(side, tx[1]).addScaledVector(Nv, ty[1]); L2.copy(A).addScaledVector(side, tx[n - 2]).addScaledVector(Nv, ty[n - 2]);
+      if (!pinPt) for (let i = 2; i < n - 2; i++) { const p = P[i], k = S.shape;
+        p.x += (A.x + side.x * tx[i] + Nv.x * ty[i] - p.x) * k; p.y += (A.y + side.y * tx[i] + Nv.y * ty[i] - p.y) * k; p.z += (A.z + side.z * tx[i] + Nv.z * ty[i] - p.z) * k; }
     }
-    if (S.loop) {                                    // 다리 두 점: 솔기에서 N 쪽으로 ±LEG_A 벌어져 나옴
-      _w.subVectors(P[3], P[n - 4]); _w.addScaledVector(Nv, -_w.dot(Nv));
-      if (_w.lengthSq() > 1e-8) side.copy(_w).normalize();
-      else { side.addScaledVector(Nv, -side.dot(Nv)); if (side.lengthSq() < 1e-6) side.set(Nv.y, -Nv.x, 0); side.normalize(); }
-      const c = Math.cos(LEG_A) * seg, s = Math.sin(LEG_A) * seg;
-      L1.copy(A).addScaledVector(Nv, c).addScaledVector(side, s); L2.copy(A).addScaledVector(Nv, c).addScaledVector(side, -s);
-    }
-    if (S.loop && S.stiff && pin < 0) {              // 둥근 고리 모양 쪽으로 당김 (눕는 각도는 lean 까지만)
-      _a.addVectors(L1, L2).multiplyScalar(.5);
-      _U.set(0, 0, 0); for (let i = 2; i < n - 2; i++) _U.add(P[i]);
-      _U.multiplyScalar(1 / (n - 4)).sub(_a); _U.addScaledVector(side, -_U.dot(side));
-      if (_U.lengthSq() < 1e-8) _U.copy(Nv); _U.normalize();
-      const cl = _U.dot(Nv);
-      if (cl < Math.cos(S.lean)) {
-        _b.copy(_U).addScaledVector(Nv, -cl); if (_b.lengthSq() < 1e-8) _b.crossVectors(side, Nv); _b.normalize();
-        _U.copy(Nv).multiplyScalar(Math.cos(S.lean)).addScaledVector(_b, Math.sin(S.lean));
-      }
-      _C.copy(_a).addScaledVector(_U, ringR * Math.cos(ringD));   // 원 중심
-      for (let i = 2; i < n - 2; i++) {
-        _X.copy(_C).addScaledVector(_U, -ringR * ringCos[i]).addScaledVector(side, ringR * ringSin[i]);
-        P[i].lerp(_X, S.stiff);
-      }
-    }
-    const fix = () => { P[0].copy(A); if (S.loop) { P[n - 1].copy(A); P[1].copy(L1); P[n - 2].copy(L2); } if (pinPt) P[pin].copy(pinPt); };
-    const isFixed = i => i === 0 || (S.loop && (i === n - 1 || i === 1 || i === n - 2)) || (pinPt && i === pin);
-    for (let it = 0; it < 10; it++) {
+    if (pinPt) fixedF[pin] = 1;
+    const fix = () => { P[0].copy(A); if (S.loop) { P[n - 1].copy(A); if (tx) { P[1].copy(L1); P[n - 2].copy(L2); } } if (pinPt) P[pin].copy(pinPt); };
+    for (let it = 0; it < ITERS; it++) {
       fix();
-      for (let i = 0; i < n - 1; i++) {
-        const a = P[i], b = P[i + 1], fa = isFixed(i), fb = isFixed(i + 1);
-        _v.subVectors(b, a); const d = _v.length(); if (d < 1e-7) continue;
-        const k = (d - seg) / d;
-        if (fa && fb) continue;
-        if (fa) b.addScaledVector(_v, -k); else if (fb) a.addScaledVector(_v, k);
-        else { a.addScaledVector(_v, k * .5); b.addScaledVector(_v, -k * .5); }
-      }
+      for (let i = 0; i < np - 1; i++) link(i, i + 1, SL[i], 1);
+      if (S.fold) for (let i = 0; i < n - 2; i++) link(i, i + 2, S.fold * 2 * seg, 1, true);   // 날카롭게 접히지만 않게
+      reachLimit(A, pinPt);
+      for (let i = 0; i < np; i++) if (!fixedF[i] && pushOut(P[i], S.r, spheres)) hitF[i] = 1;
     }
-    fix();
-    // 충돌 (점마다): 인형 공들, 바닥(배출구 위는 없음), 벽
-    const r = S.r, bd = bounds;
-    for (let i = 0; i < n; i++) {
-      if (isFixed(i)) continue;
-      const p = P[i]; let hit = false;
-      for (let j = 0; j < spheres.length; j += 4) {
-        const dx = p.x - spheres[j], dy = p.y - spheres[j + 1], dz = p.z - spheres[j + 2], rr = spheres[j + 3] + r, d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < rr * rr && d2 > 1e-10) { const d = Math.sqrt(d2), k = rr / d; p.x = spheres[j] + dx * k; p.y = spheres[j + 1] + dy * k; p.z = spheres[j + 2] + dz * k; hit = true; }
-      }
-      const overHole = p.x < bd.hx1 && p.z > bd.hz0;
-      if (!overHole && p.y < r && p.y > -.3) { p.y = r; hit = true; }
-      if (p.x < bd.x0 + r) p.x = bd.x0 + r; if (p.x > bd.x1 - r) p.x = bd.x1 - r;
-      if (p.z < bd.z0 + r) p.z = bd.z0 + r; if (p.z > bd.z1 - r) p.z = bd.z1 - r;
-      if (hit) Q[i].lerp(p, .6);                    // 닿으면 미끄러지지 않게 (마찰)
+    // 마무리: 줄은 늘어나지 않는 게 먼저 (길이 → 닿을 수 있는 거리)
+    fix(); for (let i = 0; i < np - 1; i++) link(i, i + 1, SL[i], 1);
+    fix(); for (let i = np - 2; i >= 0; i--) link(i, i + 1, SL[i], 1);
+    reachLimit(A, pinPt); fix();
+    let mv = 0;
+    for (let i = 0; i < np; i++) {
+      const p = P[i];
+      if (!isFinite(p.x + p.y + p.z)) { reset(A); return 1; }
+      if (hitF[i]) Q[i].lerp(p, FRICTION);             // 닿은 점은 잘 안 미끄러짐
+      if (calm > 0) Q[i].copy(p);                      // 막 걸렸을 땐 튀지 않게 속도를 죽임
+      const d = p.distanceToSquared(Q[i]); if (d > mv) mv = d;
     }
-    for (let i = 0; i < n; i++) if (!isFinite(P[i].x + P[i].y + P[i].z)) { reset(A); break; }
-    if (type === 'key') updateRingFrame();
+    if (calm > 0) calm--;
+    if (type === 'key') updateRingFrame(spheres);
+    if (card) stepCard(9.8 * h * h, spheres);
+    return Math.sqrt(mv);
   }
-  // 키링 링: 사슬 끝에 매달려 사슬 방향으로 늘어짐 (걸렸으면 갈래 끝에 위쪽 안쪽이 걸쳐짐)
-  function updateRingFrame() {
-    const e = P[n - 1];
-    if (pin === n - 1) { _v.subVectors(e, lastTip).normalize(); ringC.copy(lastTip).addScaledVector(_v, KEY_R); }   // 걸림: 갈래 끝 ~ 사슬 끝 사이
-    else { _v.subVectors(e, P[n - 2]); if (_v.lengthSq() < 1e-10) _v.set(0, -1, 0); _v.normalize(); ringC.copy(e).addScaledVector(_v, KEY_R); }
+  // 키링 링: 사슬 끝 ~ 링 반대쪽 끝 사이. 인형에 닿아 있으면 그 겉면에 눕고, 아니면 사슬에 매달려 늘어짐
+  function updateRingFrame(spheres) {
+    const a = P[n - 1], e = P[n];
+    ringC.addVectors(a, e).multiplyScalar(.5);
+    _v.subVectors(e, a); if (_v.lengthSq() < 1e-10) _v.set(0, -1, 0); _v.normalize();
+    let best = .012, hx = 0, hy = 0, hz = 0, found = false;   // 링 가운데에서 가장 가까운 겉면 (1.2cm 안)
+    for (let j = 0; j < spheres.length; j += 4) {
+      const dx = ringC.x - spheres[j], dy = ringC.y - spheres[j + 1], dz = ringC.z - spheres[j + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz), gap = d - spheres[j + 3];
+      if (gap < best && d > 1e-6) { best = gap; hx = dx / d; hy = dy / d; hz = dz / d; found = true; }
+    }
+    if (!found && ringC.y < .012 && !(ringC.x < bounds.hx1 && ringC.z > bounds.hz0)) { hx = 0; hy = 1; hz = 0; found = true; }
+    if (found) { _w.set(hx, hy, hz); if (_w.dot(ringN) < 0) _w.negate(); ringN.lerp(_w, .25); }
     _w.copy(ringN).addScaledVector(_v, -ringN.dot(_v)); if (_w.lengthSq() < 1e-4) _w.set(0, 0, 1).addScaledVector(_v, -_v.z);
     ringN.copy(_w.normalize());
+  }
+  // 종이 택: 꿰맨 자리에 매달린 점 하나 (인형 겉에 얹히면 그 면을 따라 누움)
+  function stepCard(g, spheres) {
+    const A = P[0];
+    if (!cardInit) { B.set(A.x + (Math.random() - .5) * .01, A.y - CARD_H, A.z + (Math.random() - .5) * .01); Bq.copy(B); cardInit = true; }
+    const vx = (B.x - Bq.x) * .96, vy = (B.y - Bq.y) * .96, vz = (B.z - Bq.z) * .96;
+    Bq.copy(B); B.x += vx; B.y += vy - g; B.z += vz;
+    let hit = false;
+    for (let k = 0; k < 3; k++) {
+      _v.subVectors(B, A); if (_v.lengthSq() < 1e-10) _v.set(0, -1, 0); B.copy(A).addScaledVector(_v.normalize(), CARD_H);
+      if (pushOut(B, .004, spheres)) { hit = true; _w.copy(_hn); }
+    }
+    _v.subVectors(B, A); if (_v.lengthSq() < 1e-10) _v.set(0, -1, 0); B.copy(A).addScaledVector(_v.normalize(), CARD_H);
+    if (hit) { if (_w.dot(cardN) < 0 && cardN.lengthSq() > .5) _w.negate(); cardN.lerp(_w, .3).normalize(); Bq.lerp(B, .5); }
+    if (!isFinite(B.x + B.y + B.z)) cardInit = false;
   }
   // 갈래 끝(tip)이 걸리는지: 고리는 지난 스텝(prev)→지금 사이에 고리 구멍(끈이 둘러싼 면)을 통과했을 때,
   //  키링은 링 구멍 근처를 지날 때. 걸린 점 번호(고리는 가운데 점 = 갈래에 걸쳐질 곳) 또는 -1
   function loopPlane() {        // 고리 중심 _C, 면 방향 _M(단위), 넓이 — Newell 방법
-    const m = n - 1; _C.set(0, 0, 0); _M.set(0, 0, 0);
+    _C.set(0, 0, 0); _M.set(0, 0, 0);
     for (let i = 0; i < m; i++) {
       const a = P[i], b = P[(i + 1) % m]; _C.add(a);
       _M.x += (a.y - b.y) * (a.z + b.z); _M.y += (a.z - b.z) * (a.x + b.x); _M.z += (a.x - b.x) * (a.y + b.y);
@@ -212,7 +262,7 @@ export function makeStrap(scene, type, withCard, bounds) {
   }
   let why = '';                 // 시험용: 마지막 판정에서 안 걸린 이유
   function hookTest(tip, prev) {
-    if (!S.loop) return tip.distanceTo(ringC) < KEY_R + .012 ? n - 1 : -1;
+    if (!S.loop) return tip.distanceTo(ringC) < KEY_R + .012 ? n : -1;
     why = 'prev'; if (!prev) return -1;
     why = 'area'; if (loopPlane() < HOLE_MIN_AREA) return -1;
     const s0 = (prev.x - _C.x) * _M.x + (prev.y - _C.y) * _M.y + (prev.z - _C.z) * _M.z;
@@ -222,7 +272,7 @@ export function makeStrap(scene, type, withCard, bounds) {
     _X.set(prev.x + (tip.x - prev.x) * t - _C.x, prev.y + (tip.y - prev.y) * t - _C.y, prev.z + (tip.z - prev.z) * t - _C.z);
     _U.subVectors(P[0], _C); _U.addScaledVector(_M, -_U.dot(_M)); if (_U.lengthSq() < 1e-10) return -1; _U.normalize();
     _V.crossVectors(_M, _U);
-    const xu = _X.dot(_U), xv = _X.dot(_V), m = n - 1;
+    const xu = _X.dot(_U), xv = _X.dot(_V);
     let inside = false, dmin = 1;
     for (let i = 0; i < m; i++) {                    // 면에 펼친 다각형 안에 있는지 + 끈까지 거리
       _a.subVectors(P[i], _C); _b.subVectors(P[(i + 1) % m], _C);
@@ -241,16 +291,16 @@ export function makeStrap(scene, type, withCard, bounds) {
     aimV.set(0, 0, 0); for (let i = 0; i < n - 1; i++) aimV.add(P[i]); return aimV.multiplyScalar(1 / (n - 1));
   }
 
-  // 그리기
-  function render(dt) {
+  // 그리기 (물리는 step 에서 끝남 — 여기선 모양만 옮김)
+  function render() {
     if (!inited) return;
     if (type === 'ball') {
-      let acc = 0, si = 0, segi = 0;
+      let acc = 0, segi = 0;
       for (let b = 0; b < nBeads; b++) {
         const want = b * .0064;
         while (segi < n - 2 && acc + P[segi].distanceTo(P[segi + 1]) < want) { acc += P[segi].distanceTo(P[segi + 1]); segi++; }
         const L = P[segi].distanceTo(P[segi + 1]) || 1e-4, t = Math.min(1, (want - acc) / L);
-        _a.lerpVectors(P[segi], P[segi + 1], t); _m.makeTranslation(_a.x, _a.y, _a.z); beads.setMatrixAt(b, _m); si++;
+        _a.lerpVectors(P[segi], P[segi + 1], t); _m.makeTranslation(_a.x, _a.y, _a.z); beads.setMatrixAt(b, _m);
       }
       beads.instanceMatrix.needsUpdate = true;
       segMatrix(P[0], P[2], _m); _m.decompose(_w, _q, _s); tube.position.copy(_w); tube.quaternion.copy(_q).multiply(rotX90);
@@ -266,25 +316,21 @@ export function makeStrap(scene, type, withCard, bounds) {
       }
       links.instanceMatrix.needsUpdate = true;
       _v.subVectors(P[n - 1], P[n - 2]).normalize(); swivel.position.lerpVectors(P[n - 2], P[n - 1], .5); swivel.quaternion.setFromUnitVectors(_up, _v);
-      // 링: 면이 (사슬 방향, ringN에 수직인 방향)을 품도록
-      const dir = _a.subVectors(ringC, P[n - 1]).normalize();
+      // 링: 사슬 끝과 반대쪽 끝을 지름으로, 면 방향 ringN
+      const dir = _a.subVectors(P[n], P[n - 1]).normalize();
       _b.crossVectors(dir, ringN).normalize();
-      _m.makeBasis(_b, dir.clone().negate(), ringN); ring.quaternion.setFromRotationMatrix(_m); ring.position.copy(ringC);
+      _m.makeBasis(_b, _v.copy(dir).negate(), ringN); ring.quaternion.setFromRotationMatrix(_m); ring.position.copy(ringC);
     }
-    if (card) {                                     // 꿰맨 자리에 매달린 종이 택 (흔들림)
-      const Pv = P[0];
-      if (!cardInit || dt <= 0) { B.copy(Pv); B.y -= CARD_H; Bp.copy(B); cardInit = true; }
-      else {
-        _v.subVectors(B, Bp).multiplyScalar(.94); Bp.copy(B); B.add(_v); B.y -= 9.8 * dt * dt;
-        _v.subVectors(B, Pv).setLength(CARD_H); B.copy(Pv).add(_v);
-      }
-      const up = _a.subVectors(Pv, B).normalize(), nrm = _b.set(0, 0, 1).addScaledVector(up, -up.z).normalize(), side = _w.crossVectors(up, nrm);
-      _m.makeBasis(side, up, nrm); card.quaternion.setFromRotationMatrix(_m); card.position.copy(Pv);
+    if (card && cardInit) {
+      const Pv = P[0], up = _a.subVectors(Pv, B).normalize();
+      const nrm = _b.copy(cardN).addScaledVector(up, -cardN.dot(up)); if (nrm.lengthSq() < 1e-6) nrm.set(up.y, -up.x, 0); nrm.normalize();
+      _m.makeBasis(_w.crossVectors(up, nrm), up, nrm); card.quaternion.setFromRotationMatrix(_m); card.position.copy(Pv).addScaledVector(nrm, .003);
     }
   }
   return {
-    type, pts: P, reset, step, hookTest, hookLen, aim, render,
-    pin(k) { pin = k; }, unpin() { pin = -1; }, get pinned() { return pin; }, get why() { return why; },
+    type, pts: P, reach: (S.loop ? S.len / 2 : S.len + 2 * KEY_R) + .03, reset, step, hookTest, hookLen, aim, render,
+    pin(k) { pin = k; calm = 3; }, unpin() { pin = -1; }, get pinned() { return pin; }, get why() { return why; },
+    segErr() { let e = 0; for (let i = 0; i < np - 1; i++) e = Math.max(e, Math.abs(P[i].distanceTo(P[i + 1]) - SL[i]) / SL[i]); return e; },   // 마디 길이 오차 (점검용)
     dispose() { scene.remove(root); beads?.dispose(); cyl?.dispose(); joints?.dispose(); links?.dispose(); },
   };
 }
