@@ -208,13 +208,18 @@ const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.8, 0) });
 world.solver.iterations = 20;                    // 많이 쌓여도 서로 덜 파고들게
 world.allowSleep = true;
 world.broadphase = new CANNON.SAPBroadphase(world);
+// cannon-es 버그: SAP는 처음 한 번만 x순서로 정렬하고 다시 안 함(물체가 움직이거나 추가돼도) → 순서가 틀어지면
+// "이 뒤로는 멀다"고 일찍 끊어서 진짜 닿은 쌍을 놓침. 배출구 뒤 왼쪽 바닥을 인형이 그냥 뚫고 떨어졌던 원인.
+// 매 스텝 다시 정렬 (거의 정렬된 목록이라 삽입 정렬은 거의 공짜)
+{ const bp = world.broadphase, pairs = bp.collisionPairs.bind(bp); bp.collisionPairs = (w, p1, p2) => { bp.dirty = true; return pairs(w, p1, p2); }; }
 const matPlush = new CANNON.Material('plush'), matHard = new CANNON.Material('hard');
 world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matPlush, { friction: .55, restitution: .05 }));
 world.addContactMaterial(new CANNON.ContactMaterial(matPlush, matHard, { friction: .45, restitution: .1 }));
 
 function staticBox(w, h, d, x, y, z, mat = matHard) {
   const b = new CANNON.Body({ mass: 0, material: mat, shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)) });
-  b.position.set(x, y, z); world.addBody(b); return b;
+  b.position.set(x, y, z); b.aabbNeedsUpdate = true;   // 만들 때 (0,0,0)에서 잰 경계 상자가 그대로 남지 않게 (SAP가 이걸로 순서를 정함)
+  world.addBody(b); return b;
 }
 
 // ================= 재질 도우미 =================
@@ -635,7 +640,7 @@ function addPlush(lv, x, y, z, si = randomSize()) {
   body.position.set(x, y, z);
   body.quaternion.setFromEuler((Math.random() - .5) * .8, Math.random() * 6.28, (Math.random() - .5) * .8);
   world.addBody(body);
-  const P = { lv, si, mesh, body, R: R * S.s };
+  const P = { lv, si, mesh, body, R: R * S.s, born: round };   // born: 몇 번째 판 때 들어온 인형인지 (보충 인형 구분용)
   plushes.push(P);
   return P;
 }
@@ -649,12 +654,19 @@ function randomLv() {
   for (let i = 1; i <= KMAX; i++) { r -= DINOS[i].rare; if (r <= 0) return i; }
   return 1;
 }
-const STOCK_N = 17, STOCK_MIN = 13;                // 인형 수 (큰 인형이 섞여 있어서 적게 — 낮은 칸막이 너머로 쏟아지지 않게)
+const STOCK_N = 28, STOCK_MIN = 22;                // 인형 수 (사용자 요청 "더 채워봐": 배출구 뒤쪽까지 가득)
+// 인형을 놓는 칸: 배출구 뒤쪽 2×2 + 오른쪽 4×4 (배출구 칸막이 안쪽만 비움, 칸막이 옆 칸은 칸막이에서 조금 띄움)
+const SLOTS = [];
+for (const x of [-.8, -.49]) for (const z of [-.56, -.19]) SLOTS.push([x, z]);
+for (const x of [-.17, .14, .45, .74]) for (const z of [-.56, -.19, .18, .55]) SLOTS.push([x < 0 && z > 0 ? -.1 : x, z]);
 function stock(n, fromTop) {
-  if (fromTop) { for (let i = 0; i < n; i++) addPlush(randomLv(), -.25 + Math.random() * 1.05, 1.5 + (i % 2) * .3, -.55 + Math.random() * 1.1); return; }
+  const slots = [...SLOTS];
+  if (fromTop) {                                   // 보충: 아무 칸 위에서 떨어뜨림
+    slots.sort(() => Math.random() - .5);
+    for (let i = 0; i < n; i++) { const [x, z] = slots[i % slots.length]; addPlush(randomLv(), x + (Math.random() - .5) * .1, 1.5 + (i % 2) * .3, z + (Math.random() - .5) * .1); }
+    return;
+  }
   // 처음엔 칸에 맞춰 겹치지 않게 배치
-  const slots = [];
-  for (let x = -.12; x <= .81; x += .31) for (let z = -.56; z <= .57; z += .37) slots.push([x, z]);   // 4×4 칸
   for (let i = 0; i < n; i++) {
     if (i % slots.length === 0) slots.sort(() => Math.random() - .5);
     const [x, z] = slots[i % slots.length];
@@ -891,7 +903,9 @@ function checkWins() {
       P.body.position.set(Math.min(.8, Math.max(-.2, p.x)), 1.3, Math.min(.55, Math.max(-.55, p.z)));
       P.body.velocity.set(0, 0, 0); P.body.angularVelocity.set(0, 0, 0); P.body.wakeUp();
     }
-    else if (p.y < -.15) { P.gone = performance.now(); if (inPlay() && P.round === round) win(P); else if (location.search.includes('auto')) console.warn('SPILL', P.lv); }   // 집게로 건드린 게 아니면 당첨 아님   // 집게로 한 판 하는 중에 들어간 것만 당첨                  // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
+    // 한 판 하는 중(과 끝나고 3초)에 배출구로 들어간 건 실제 기계처럼 다 당첨 — 집게가 밀어서 칸막이 너머로 넘어간 것도.
+    // 단, 이번 판 끝에 막 보충된 인형은 집게가 건드린 것만 (보충하다 저절로 굴러 들어간 걸 주지 않게)
+    else if (p.y < -.15) { P.gone = performance.now(); if (inPlay() && (P.round === round || P.born < round)) win(P); else if (location.search.includes('auto')) console.warn('SPILL', P.lv); }   // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
     else if (p.y < -2 || Math.abs(p.x) > 1.3 || Math.abs(p.z) > 1.1) { console.warn('lost', P.lv, p.x, p.y, p.z); removePlush(P); }          // 혹시 밖으로 빠지면 정리
   }
 }
@@ -900,16 +914,24 @@ function win(P) {
   book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem(BOOK_KEY, JSON.stringify(book));
   if ((bookSize[P.lv] || 0) < P.si) { bookSize[P.lv] = P.si; localStorage.setItem(SIZE_KEY, JSON.stringify(bookSize)); }
   sfx.win(); vib([30, 40, 60]); updateHud();
-  const first = book[P.lv] === 1;
-  setTimeout(() => {
-    openModal(`<h3>🎉 뽑았어요!</h3>
-      <img class="prize-img" src="${dinoIcon(P.lv)}" width="140" height="140">
-      <p style="font-size:24px">${SIZES[P.si].tag}${kindName(P.lv)}</p>
-      ${P.si === 2 ? '<p style="color:#ffe066">👑 왕 크기! 정말 대단해요</p>' : P.si === 1 ? '<p style="color:#9fe8ff">⭐ 큰 인형이에요!</p>' : ''}
-      <p>${first ? '✨ 처음 뽑은 공룡! 도감에 등록됐어요' : '벌써 ' + book[P.lv] + '개째예요'}</p>
-      <div class="row"><button class="primary" id="okBtn">좋아요!</button></div>`);
-    $('okBtn').onclick = () => { closeModal(); pendingWin = false; setGuide('코인을 넣고 또 해봐요'); };
-  }, 500);
+  // 한 판에 여러 개가 들어가면 차례로 보여 줌
+  winQ.push({ lv: P.lv, si: P.si, n: book[P.lv], more: winQ.length > 0 });
+  if (winQ.length === 1) setTimeout(showWin, 500);
+}
+const winQ = [];
+function showWin() {
+  const W = winQ[0]; if (!W) return;
+  openModal(`<h3>🎉 ${W.more ? '하나 더 뽑았어요!' : '뽑았어요!'}</h3>
+    <img class="prize-img" src="${dinoIcon(W.lv)}" width="140" height="140">
+    <p style="font-size:24px">${SIZES[W.si].tag}${kindName(W.lv)}</p>
+    ${W.si === 2 ? '<p style="color:#ffe066">👑 왕 크기! 정말 대단해요</p>' : W.si === 1 ? '<p style="color:#9fe8ff">⭐ 큰 인형이에요!</p>' : ''}
+    <p>${W.n === 1 ? '✨ 처음 뽑은 공룡! 도감에 등록됐어요' : '벌써 ' + W.n + '개째예요'}</p>
+    <div class="row"><button class="primary" id="okBtn">${winQ.length > 1 ? '다음 인형 보기' : '좋아요!'}</button></div>`);
+  $('okBtn').onclick = () => {
+    winQ.shift();
+    if (winQ.length) showWin();
+    else { closeModal(); pendingWin = false; setGuide('코인을 넣고 또 해봐요'); }
+  };
 }
 
 // ================= 팝업 =================
@@ -1112,8 +1134,9 @@ refillCoins(); updateHud(); setButtons(); applyQuality();
 setGuide('인형을 채우는 중…'); updateCamera(0); render();
 await prepareDinos(!AUTO);                         // 봉제인형 모양 만들기 (Worker 여럿이 동시에. 자동 테스트는 순서대로)
 stock(STOCK_N, false);
-for (let i = 0; i < 300; i++) { limitSpeed(); world.step(1 / 60); }
-for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P);   // 쌓다가 저절로 빠진 건 치움
+const settle = n => { for (let i = 0; i < n; i++) { limitSpeed(); world.step(1 / 60); } for (const P of [...plushes]) if (P.body.position.y < -.1) removePlush(P); };   // 쌓다가 저절로 빠진 건 치움
+settle(300);
+for (let k = 0; k < 2 && plushes.length < STOCK_N; k++) { stock(STOCK_N - plushes.length, true); settle(200); }   // 낮은 칸막이 너머로 빠진 만큼 다시 채움
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
 window.__claw = { claw, plushes, insertCoin, beginDrop, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera };   // 테스트용
