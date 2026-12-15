@@ -169,11 +169,11 @@ export function dinoGeo(i) {
   return (geoCache[i] = { geo: plushGeometry(group, { scale: DINO_SCALE }), ...scaled(phys, R) });
 }
 // 게임 시작 전에 모든 종류를 미리 만듦: Worker 여러 개로 동시에 (안 되면 그냥 여기서)
-export async function prepareDinos() {
+export async function prepareDinos(useWorkers = true) {
   const todo = []; for (let i = 1; i < DINOS.length; i++) if (!geoCache[i]) todo.push(i);
   if (!todo.length) return;
   let pool = [];
-  try {
+  if (useWorkers) try {
     const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1, todo.length));
     for (let k = 0; k < n; k++) pool.push(new Worker(new URL('./plushworker.js', import.meta.url), { type: 'module' }));
   } catch (e) { pool = []; }
@@ -210,7 +210,7 @@ function plushify(m, fuzzAmt, tint) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
 varying vec3 vOP; varying vec3 vON;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-vOP = position; vON = normal;`);
+vOP = position * length(modelMatrix[0].xyz); vON = normal;   // 큰 인형도 털결 굵기는 같게`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vOP; varying vec3 vON; uniform sampler2D fuzzMap; uniform float fuzzAmt;
 float triH(vec3 p, vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
