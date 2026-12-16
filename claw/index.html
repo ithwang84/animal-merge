@@ -112,24 +112,31 @@
   .paper .row { display: flex; gap: 8px; width: 100%; }
   .paper .row button { flex: 1; }
   .prize-img { animation: bob 1.4s ease-in-out infinite; filter: drop-shadow(0 0 14px rgba(255,224,102,.55)); }
-  .roar-box { position: relative; width: 170px; height: 150px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .roar-box .prize-img { animation: roar 1.5s cubic-bezier(.3,.7,.4,1) both, bob 1.4s 1.5s ease-in-out infinite; transform-origin: 50% 85%; }
-  .roar-box.again .prize-img { animation: roar 1.5s cubic-bezier(.3,.7,.4,1) both; }
+  .roar-box { position: relative; width: 250px; height: 210px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .roar-box canvas { display: block; animation: popin .35s both; }
+  .roar-box .prize-img { animation: roar 1.5s cubic-bezier(.3,.7,.4,1) both, bob 1.4s 1.5s ease-in-out infinite; transform-origin: 50% 85%; }   /* 3D가 안 될 때 그림으로 */
   @keyframes roar {
     0% { transform: scale(.3); opacity: 0; } 14% { transform: scale(1); opacity: 1; }
-    26% { transform: translateY(6px) rotate(10deg) scale(.94, .9); }                 /* 숨 들이쉬며 웅크림 */
-    36% { transform: translateY(-6px) rotate(-8deg) scale(1.22); }                    /* 크아앙! */
+    26% { transform: translateY(6px) rotate(10deg) scale(.94, .9); }
+    36% { transform: translateY(-6px) rotate(-8deg) scale(1.22); }
     40%, 48%, 56%, 64% { transform: translate(-3px, -6px) rotate(-9deg) scale(1.2); }
     44%, 52%, 60%, 68% { transform: translate(3px, -5px) rotate(-6deg) scale(1.2); }
     82% { transform: rotate(2deg) scale(1.02); } 100% { transform: none; } }
-  .roar-box b { position: absolute; right: -14px; top: -4px; font: 400 26px var(--sign); color: #fff; white-space: nowrap; opacity: 0; pointer-events: none;
-                text-shadow: 0 0 6px #ff3d9a, 0 0 14px #ff3d9a, 0 2px 0 #8a0844; animation: roarTxt 1.5s both; }
-  @keyframes roarTxt { 0%, 30% { opacity: 0; transform: scale(.2) rotate(-10deg); } 40% { opacity: 1; transform: scale(1.25) rotate(8deg); }
-    46%, 58% { transform: scale(1.1) rotate(4deg) translateX(-2px); } 52%, 64% { transform: scale(1.12) rotate(10deg) translateX(2px); } 80% { opacity: 1; } 100% { opacity: 0; transform: scale(1) translateY(-10px); } }
-  .roar-box i { position: absolute; left: 50%; top: 45%; width: 60px; height: 60px; margin: -30px; border-radius: 50%; border: 3px solid rgba(255,224,102,.9);
-                opacity: 0; pointer-events: none; animation: ring 1.5s ease-out both; }
-  .roar-box i + i { animation-delay: .12s; border-color: rgba(255,61,154,.8); }
-  @keyframes ring { 0%, 34% { opacity: 0; transform: scale(.4); } 38% { opacity: 1; } 100% { opacity: 0; transform: scale(3.4); } }
+  .roar-box b, .roar-box i, .roar-box s { position: absolute; opacity: 0; pointer-events: none; }
+  .roar-box b { right: -10px; top: 0; font: 400 28px var(--sign); color: #fff; white-space: nowrap;
+                text-shadow: 0 0 6px #ff3d9a, 0 0 14px #ff3d9a, 0 2px 0 #8a0844; }
+  .roar-box.roar b { animation: roarTxt 1.8s both; }
+  @keyframes roarTxt { 0%, 18% { opacity: 0; transform: scale(.2) rotate(-10deg); } 26% { opacity: 1; transform: scale(1.3) rotate(8deg); }
+    32%, 44%, 56% { transform: scale(1.12) rotate(4deg) translateX(-2px); } 38%, 50%, 62% { transform: scale(1.15) rotate(10deg) translateX(2px); } 78% { opacity: 1; } 100% { opacity: 0; transform: scale(1) translateY(-10px); } }
+  .roar-box i { left: 62%; top: 42%; width: 60px; height: 60px; margin: -30px; border-radius: 50%; border: 3px solid rgba(255,224,102,.9); }
+  .roar-box.roar i { animation: ring 1.6s ease-out both; }
+  .roar-box.roar i + i { animation-delay: .12s; border-color: rgba(255,61,154,.8); }
+  @keyframes ring { 0%, 19% { opacity: 0; transform: scale(.4); } 23% { opacity: 1; } 100% { opacity: 0; transform: scale(3.6); } }
+  .roar-box s { text-decoration: none; font-size: 26px; color: #ffe066; text-shadow: 0 0 8px #ff3d9a; top: 55%; left: 20%; }
+  .roar-box s:nth-of-type(2) { left: 72%; color: #9ff0ff; } .roar-box s:nth-of-type(3) { left: 46%; color: #ff9fd6; }
+  .roar-box.dance s { animation: note 1.4s ease-out 2 both; }
+  .roar-box.dance s:nth-of-type(2) { animation-delay: .36s; } .roar-box.dance s:nth-of-type(3) { animation-delay: .72s; }
+  @keyframes note { 0% { opacity: 0; transform: translateY(0) rotate(-15deg) scale(.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-110px) rotate(20deg) scale(1.2); } }
   @keyframes bob { 50% { transform: translateY(-8px) rotate(-4deg); } }
   .book { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; }
   .book div { background: #2a2237; border-radius: 10px; padding: 4px 2px; font-size: 13px; border: 1px solid rgba(255,255,255,.07); }
@@ -179,6 +186,7 @@ import { DINOS, dinoGeo, dinoMaterial, dinoIcon, prepareDinos, DINO_SCALE } from
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from './arcade.js';
 import { STRAP_TYPES, makeStrap, addSewnLabel } from './tags.js';
 import { createMusic } from './music.js';
+import { showDino, play as playDino } from './dinoshow.js';
 const AUTO = location.search.includes('auto'), QS = new URLSearchParams(location.search);   // ?auto = 자동 테스트
 const tune = (k, d) => AUTO && QS.has(k) ? +QS.get(k) : d;                                    // 시험 때만 주소로 값 바꿔 보기
 const $ = id => document.getElementById(id);
@@ -974,6 +982,10 @@ const sfx = {
   grab() { tone(180, .12, { type: 'square', vol: .08 }); },
   win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, { type: 'triangle', vol: .12, delay: i * .1 })); },
   miss() { tone(330, .25, { type: 'triangle', vol: .08, slide: .7 }); tone(262, .35, { type: 'triangle', vol: .08, delay: .2, slide: .7 }); },
+  dance() {                                        // 공룡 춤 노래: 통통 튀는 8박 (박자 .36초)
+    [[523, 0], [659, 1], [784, 2], [659, 3], [880, 4], [784, 5], [1047, 6], [1047, 6.5], [1319, 7]].forEach(([f, b]) => tone(f, .2, { type: 'square', vol: .045, delay: b * .36 }));
+    for (let b = 0; b < 8; b++) tone(b % 2 ? 196 : 131, .15, { type: 'triangle', vol: .09, delay: b * .36 });
+  },
   roar() {                                         // 뽑힌 공룡의 '크아앙!' (거친 소리가 높아졌다 낮아짐 + 떨림 + 숨소리)
     if (!SET.sfx || !audio()) return;
     const t = ac.currentTime + .02, sh = ac.createWaveShaper(), f = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
@@ -1271,17 +1283,22 @@ function showWin() {
   const W = winQ[0]; if (!W) return;
   if (claw.state !== 'idle') { setTimeout(showWin, 500); return; }   // 레버로 움직이는 중에 들어간 건 판이 끝나고 보여 줌
   openModal(`<h3>🎉 ${W.more ? '하나 더 뽑았어요!' : '뽑았어요!'}</h3>
-    <div class="roar-box" id="roarBox"><i></i><i></i><img class="prize-img" src="${dinoIcon(W.lv)}" width="140" height="140"><b>크아앙!</b></div>
+    <div class="roar-box" id="roarBox"><i></i><i></i><b>크아앙!</b><s>♪</s><s>♫</s><s>♪</s></div>
     <p style="font-size:24px">${SIZES[W.si].tag}${kindName(W.lv)}</p>
     ${W.si === 2 ? '<p style="color:#ffe066">👑 왕 크기! 정말 대단해요</p>' : W.si === 1 ? '<p style="color:#9fe8ff">⭐ 큰 인형이에요!</p>' : ''}
     <p>${W.n === 1 ? '✨ 처음 뽑은 공룡! 도감에 등록됐어요' : '벌써 ' + W.n + '개째예요'}</p>
     <div class="row"><button class="primary" id="okBtn">${winQ.length > 1 ? '다음 인형 보기' : '좋아요!'}</button></div>`);
-  setTimeout(() => sfx.roar(), 450);
-  $('roarBox').onclick = () => {                     // 누르면 또 포효
-    const el = $('roarBox'); el.classList.remove('again'); void el.offsetWidth;
-    for (const a of el.querySelectorAll('i, b')) { a.style.animation = 'none'; void a.offsetWidth; a.style.animation = ''; }
-    el.classList.add('again'); setTimeout(() => sfx.roar(), 450);
+  // 뽑은 공룡이 춤추거나(노래하며 통통) 입을 크게 벌려 포효 — 둘 중 무작위, 누르면 또 (다시 무작위)
+  const box = $('roarBox'), act = kind => {
+    box.classList.remove('roar', 'dance'); void box.offsetWidth; box.classList.add(kind);
+    if (kind === 'roar') setTimeout(() => sfx.roar(), 330); else sfx.dance();
   };
+  let ok = false; try { ok = showDino(box, W.lv); } catch (e) { ok = false; }
+  if (ok) { act(playDino(Math.random() < .5 ? 'dance' : 'roar')); box.onclick = () => act(playDino(Math.random() < .5 ? 'dance' : 'roar')); }
+  else {                                             // 3D가 안 되면 그림이 포효
+    box.insertAdjacentHTML('beforeend', `<img class="prize-img" src="${dinoIcon(W.lv)}" width="140" height="140">`); act('roar');
+    box.onclick = () => { const im = box.querySelector('img'); im.style.animation = 'none'; void im.offsetWidth; im.style.animation = ''; act('roar'); };
+  }
   $('okBtn').onclick = () => {
     winQ.shift();
     if (winQ.length) showWin();

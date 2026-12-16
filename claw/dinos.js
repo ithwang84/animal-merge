@@ -241,6 +241,55 @@ export function dinoMaterial(i) {
     sheen: 1, sheenRoughness: .42, sheenColor: 0xffffff }), 2.4, true)), eyeMat];
 }
 
+// ================= 당첨 팝업용: 입을 벌리는 공룡 (춤·포효) =================
+// 종류별 머리 (face()에 준 값: 머리 중심 x·y, 반지름). 입 선 = 머리 중심보다 반지름 .1 아래, 앞쪽 = +x
+const HEAD = { 1: [.1, .11, .085], 2: [.12, .055, .075], 3: [.13, .03, .062], 4: [.12, .205, .058], 5: [.125, .01, .06], 6: [.07, .12, .065], 7: [.1, .11, .085] };
+// 봉제인형은 한 덩어리 천이라 턱이 따로 없음 → 정점 셰이더에서 입 선 아래·경첩 앞쪽을 경첩 둘레로 돌려 턱을 벌림.
+// 벌어지며 늘어난 띠(입 선 바로 아래)는 입 안 색으로 칠함 → 입을 벌린 것처럼 보임. jaw 값(라디안)은 uniform
+function addJaw(m, i, U, teeth) {
+  const [hx, hy, hr] = HEAD[i].map(v => v * DINO_SCALE), K = teeth ? 4.2 / (hr * 1.2) : 0;   // K = 이빨 간격 (입 너비에 4~5개)
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    sh.uniforms.jaw = U;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+uniform float jaw; varying float vMouth, vBelow, vTooth, vJz;
+const vec2 jawH = vec2(${(hx + hr * .1).toFixed(4)}, ${(hy - hr * .1).toFixed(4)});   // 경첩 (입 선 뒤쪽 끝)
+const float jawBand = ${(hr * .2).toFixed(4)}, jawDeep = ${(hr * .62).toFixed(4)};
+float jawW(vec3 p, out float band, out float bl, out float fd) {
+  float d = jawH.y - p.y;                                  // 입 선에서 얼마나 아래인지
+  float below = smoothstep(0.0, jawBand, d), deep = 1.0 - smoothstep(jawDeep - jawBand, jawDeep + jawBand, d);
+  float front = smoothstep(jawH.x - jawBand, jawH.x + jawBand, p.x);
+  band = front * below * (1.0 - below) * 4.0 * deep; bl = below; fd = front * deep;
+  return below * deep * front; }
+vec3 jawRot(vec3 v, float a, bool pt) { vec2 d = pt ? v.xy - jawH : v.xy; float c = cos(a), s = sin(a);
+  d = vec2(d.x * c - d.y * s, d.x * s + d.y * c); return vec3(pt ? d + jawH : d, v.z); }`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+float jawBandW, jawBl, jawFd; float jawA = -jaw * jawW(position, jawBandW, jawBl, jawFd);
+objectNormal = jawRot(objectNormal, jawA, false); vMouth = clamp(jawBandW * jaw * 3.0, 0.0, 1.0);
+vBelow = jawBl; vTooth = jawFd * smoothstep(.2, .45, jaw); vJz = position.z;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+transformed = jawRot(transformed, jawA, true);`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying float vMouth, vBelow, vTooth, vJz;`).replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.36, .05, .09), vMouth);
+float toothW = 1.0 - (vBelow - .03) / .2;                  // 윗입술에 달린 세모난 천 이빨
+float tooth = ${K ? `step(.03, vBelow) * step(0.0, toothW) * step(abs(fract(vJz * ${K.toFixed(2)}) - .5), .5 * toothW) * vTooth` : '0.0'};
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, .98, .92), tooth);`);
+  };
+  m.customProgramCacheKey = () => 'jaw' + i + (prev ? 'p' : '');
+  return m;
+}
+const showMats = {};
+export function dinoShowMaterials(i) {             // [천, 눈·입] + 턱 각도 uniform
+  if (showMats[i]) return showMats[i];
+  const U = { value: 0 }, gold = i === 7;
+  const cloth = gold ? plushify(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .3, metalness: .7, sheen: .7, sheenRoughness: .35, sheenColor: 0xfff0b0, emissive: 0x2a1a00 }), 1.2, false)
+    : plushify(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .9, metalness: 0, sheen: 1, sheenRoughness: .42, sheenColor: 0xffffff }), 2.4, true);
+  const eye = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: .1, clearcoat: 1, clearcoatRoughness: .03 });
+  return (showMats[i] = { mats: [addJaw(cloth, i, U, true), addJaw(eye, i, U, false)], jaw: U });
+}
+
 // 도감·당첨 그림 (작은 렌더러로 한 번씩 찍어 둠)
 let iconR = null, iconScene, iconCam;
 const icons = {};
