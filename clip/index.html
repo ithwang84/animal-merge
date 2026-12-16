@@ -594,6 +594,14 @@ function loadRing() {
   } catch (e) { return false; }
 }
 const STOCK_MIN = 5;
+function resetPlushes() {                             // 설정의 '인형 초기화': 걸린 인형을 다 내리고 20개 전부 새로 걸기 (판이 없을 때만)
+  if (game.phase !== 'idle' || press.t >= 0 || pendingWin) { toast('판이 끝난 뒤에 할 수 있어요'); return false; }
+  for (const C of clips) if (C.P) { const P = C.P; scene.remove(P.line); if (P.mesh) scene.remove(P.mesh); C.g.remove(P.tag); C.P = null; }
+  stockRing(true);
+  ring.updateMatrixWorld(true);
+  for (const C of clips) if (C.P && C.P.mesh) { jawPoint(C, _a); C.P.p.copy(_a).y -= C.P.L; C.P.q.copy(C.P.p); }
+  toast('인형 ' + N + '개를 전부 새로 걸었어요'); return true;
+}
 
 // ================= 진행 =================
 // idle → ready(누를 준비, 15초) → press(누르개 내려감) → after(결과 잠깐) → idle
@@ -696,6 +704,7 @@ $('setBtn').onclick = () => {
   const GFX = { auto: '자동', high: '고화질', low: '저화질' };
   openModal(`<h3>설정</h3>${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
     <div class="row"><button id="opt_gfx">🎨 그래픽: ${GFX[SET.gfx]}${SET.gfx === 'auto' ? (hq ? ' (지금 고화질)' : ' (지금 저화질)') : ''}</button></div>
+    <div class="row"><button id="resetDolls">🧸 인형 초기화 (전부 새로 걸기)</button></div>
     <div class="row"><button id="fillCoin">🧪 코인 가득 채우기 (테스트용)</button></div>
     <div class="row"><button class="primary" id="closeBtn">닫기</button></div>`);
   $('opt_gfx').onclick = () => {
@@ -704,6 +713,7 @@ $('setBtn').onclick = () => {
     localStorage.setItem('clip1_settings', JSON.stringify(SET)); applyQuality(); $('setBtn').onclick();
   };
   for (const k of ['sfx', 'bgm', 'vib']) $('opt_' + k).onclick = () => { SET[k] = !SET[k]; localStorage.setItem('clip1_settings', JSON.stringify(SET)); if (SET[k]) audio(); $('setBtn').onclick(); };
+  $('resetDolls').onclick = () => { if (resetPlushes()) closeModal(); };
   $('fillCoin').onclick = () => { coins = COIN_MAX; coinAt = Date.now(); saveCoins(); updateHud(); toast('코인을 ' + COIN_MAX + '개로 채웠어요'); };
   $('closeBtn').onclick = closeModal;
 };
@@ -853,7 +863,7 @@ dinoReady.then(() => { for (const C of clips) if (C.P && C.P.mesh) { jawPoint(C,
 updateCamera(); render();
 // 시험용: 지금부터 집게 i 가 누르개 아래 '어긋남 d(m)' 자리에 올 때 닿도록 누르기까지 남은 시간(초)
 const timeToPress = (i, d = 0) => { const C = clips[i]; let t = (wrap(C.a + ringAngle - PRESS_A) - d / RP) / -OMEGA - PRESS.down; t %= PERIOD; if (t < 0) t += PERIOD; return t; };
-window.__clip = { zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
+window.__clip = { resetPlushes, zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
 raf(loop);
 </script>
 </body>
