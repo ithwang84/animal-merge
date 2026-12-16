@@ -158,8 +158,9 @@
 <div class="toast" id="toast"></div>
 <script type="module">
 // 싹둑! 줄 자르기 — 큰 인형 하나가 3가닥 줄로 천장 고리에 매달려 있음.
-//  ① 누르는 동안 가위가 레일을 따라 옆으로(한 번, 되돌아갈 수 없음) → ② 누르는 동안 가위가 안쪽으로 나아가고, 떼면 싹둑.
-//  줄이 칼날 사이 '잘리는 구간'(가위 나사 바로 앞 8mm)에 있을 때만 한 가닥이 끊김. 너무 깊으면 나사에 밀리고, 얕으면 칼날 끝에서 미끄러짐.
+//  가위 상자는 줄 뒤쪽(뒤 왼쪽)에서 시작 — 천장 십자 레일에 매달린 기둥 끝 상자에서 납작한 두 집게날이 손님 쪽(앞)으로 나옴.
+//  ① 누르는 동안 가위가 옆으로(한 번, 되돌아갈 수 없음) → ② 누르는 동안 가위가 앞으로(줄 쪽으로) 나오고, 떼면 싹둑.
+//  줄이 날 뿌리의 '면도날 칸'(나사 바로 앞 8mm, 은색 칸)에 있을 때만 한 가닥이 끊김. 너무 깊으면 나사에 밀리고, 얕으면 날 끝에서 미끄러짐.
 //  끊긴 가닥은 그대로 남아 다음 판에도 이어짐(저장). 3가닥을 다 끊으면 인형이 떨어져 당첨. 숨은 확률 없음 — 보이는 위치만으로 정해짐.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
@@ -181,12 +182,14 @@ const STRANDS = 3, SLIP = .004;                      // 줄 가닥 수, 한 가�
 const STRAND_COL = [0xff8fc8, 0x7fe8c8, 0xffe08a];   // 가닥 색 (어느 가닥이 끊겼는지 보이게)
 const PLUSH_S = 1.0;                                 // 큰 인형 배율
 // 가위: 칼날 길이, 벌린 반각, 나사(뿌리) 막이 — 줄 가운데가 나사 가운데에서 이보다 가까이 못 옴, 잘리는 구간 폭, 줄 반지름, 칼날 두께, 빠르기들
-const SC = { BL: .095, open: .4, guard: .016, cutW: .008, rr: .003, bt: .002, vx: .1, vz: .09, ret: .45, closeT: .1, holdT: .3 };
-const ZONE_A = SC.guard + .002, ZONE_B = ZONE_A + SC.cutW;   // 나사에서 이 거리 사이에 줄이 있으면 싹둑
-const RAIL_Z = ID - .03;                             // 레일(가위 수레) 자리
-const HOME = { x: -.27, z: ID - .1 };          // 가위 나사 처음 자리
-const XMAX = .27, ZMIN = -ID + .05;
-const HOOK_RANGE = { x: .13, z0: -.12, z1: .04 };    // 새 인형을 거는 고리 자리 (보이게 매번 다름)
+const SC = { BL: .095, open: .4, guard: .016, cutW: .008, rr: .003, bt: .002, jw: .013, vx: .1, vz: .09, ret: .45, closeT: .1, holdT: .3 };   // jw: 집게날 폭
+const ZONE_A = SC.guard + .002, ZONE_B = ZONE_A + SC.cutW;   // 나사에서 이 거리 사이에 줄이 있으면 싹둑 (날에 은색 면도날 칸으로 보임)
+const CAB = { w: IW + .06, d: ID + .06 };            // 통 바깥 반폭·반깊이 (천장 모서리)
+const RAIL_Z = -ID + .035;                           // 천장 뒤쪽 X 레일 (십자 슬라이드)
+const CASE = { w: .08, d: .09, h: .066, gap: .006, bot: .012 };   // 가위 상자: 나사 뒤, 바닥은 날보다 살짝 아래
+const HOME = { x: -.27, z: -.2 };                    // 가위 나사 처음 자리 (뒤 왼쪽 — 뒤에서 앞으로 나옴)
+const XMAX = .27, ZMAX = ID - .02 - SC.BL;
+const HOOK_RANGE = { x: .13, z0: -.06, z1: .08 };    // 새 인형을 거는 고리 자리 (보이게 매번 다름)
 const ROUND_T = 15;
 const PIT = { x: 0, z: -.04, w: .72, d: .54, depth: .34 };   // 인형이 떨어지는 구덩이 (바닥 대부분)
 const G = 9.8, DAMP = .996;
@@ -302,42 +305,78 @@ const BXG = (w, h, d) => new THREE.BoxGeometry(w, h, d), CYL = (a, b, h, n = 24)
   fx.bulbPos = pts; scene.add(fx.bulbs);
   for (const z of [-1, 1]) add(BXG(IW * 2, .008, .008), neonMint, 0, DECK_Y + .004, z * (ID - .006));
   for (const s of [-1, 1]) add(BXG(.008, .008, ID * 2), neonMint, s * (IW - .006), DECK_Y + .004, 0);
-  // 가위 레일 (앞쪽 유리 안, 가위 높이)
-  add(BXG(IW * 2 - .02, .012, .012), chromeMat, 0, SY + .045, RAIL_Z, { cast: true });
-  add(BXG(IW * 2 - .02, .006, .02), paintDark, 0, SY + .055, RAIL_Z);
+  // 십자 슬라이드의 X 레일 (천장 뒤쪽)
+  add(BXG(IW * 2 - .02, .014, .022), chromeMat, 0, TOP_Y - .02, RAIL_Z);
+  add(BXG(IW * 2 - .02, .006, .03), paintDark, 0, TOP_Y - .01, RAIL_Z);
 })();
 
 // ================= 가위 =================
-// 나사(가운데) 기준: 칼날은 -z(안쪽)로 뻗고, 왼날·오른날이 ±ang 만큼 벌어짐. 손잡이 고리는 뒤(+z).
+// 바버컷식 가위 장치: 천장 십자 슬라이드(뒤쪽 X 레일 → 앞뒤로 늘어나는 Y 팔) → 기둥 → 가위 상자. 상자 앞 아래 나사에서 납작한 집게날 두 개가 앞(+z, 손님 쪽)으로 나옴.
+// 나사(가운데) 기준: 날은 +z 로 뻗고, 오른날·왼날이 ±ang 만큼 벌어짐. 아래 날 뿌리에 면도날(은색 칸), 위 날엔 같은 자리에 누름 고무(빨강) = 잘리는 구간.
 const S = { x: HOME.x, z: HOME.z, ang: SC.open, close: 0, hit: true };
 const scis = new THREE.Group(); scene.add(scis);
-const blades = [];
+const blades = [], deco = [];
+const CASE_Z = -(CASE.gap + CASE.d / 2), CASE_TOP = -CASE.bot + CASE.h, POST_TOP = TOP_Y - .055;   // 상자 가운데 z·윗면 y (나사 기준), 기둥 위 끝 (월드 y)
 {
-  const bladeGeo = (() => {                          // 칼날: 뿌리 넓고 끝 뾰족한 납작한 쐐기 (안쪽 면이 날)
-    const sh = new THREE.Shape(); sh.moveTo(0, .008); sh.lineTo(.014, .004); sh.lineTo(.009, -SC.BL * .7); sh.lineTo(0, -SC.BL); sh.lineTo(-.0005, -SC.BL * .5); sh.lineTo(-.0005, .008);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: .005, bevelEnabled: false }); g.rotateX(Math.PI / 2); g.translate(0, .0025, 0); return g;
+  const jawGeo = (() => {                            // 집게날: 곧은 납작한 판, 끝은 둥글게 (안쪽 모서리 x=0 이 나사를 지나는 날)
+    const w = SC.jw, L = SC.BL, sh = new THREE.Shape();
+    sh.moveTo(0, -.012); sh.lineTo(w, -.012); sh.lineTo(w, L - w * .8); sh.quadraticCurveTo(w, L, w * .3, L); sh.lineTo(0, L); sh.lineTo(0, -.012);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: .004, bevelEnabled: false, curveSegments: 6 }); g.rotateX(Math.PI / 2); g.translate(0, .002, 0); return g;
   })();
-  for (const s of [-1, 1]) {
+  const jawMat = new THREE.MeshStandardMaterial({ color: 0xc3cdd8, metalness: .7, roughness: .3, emissive: 0x1c2630, emissiveIntensity: .5 });
+  const razorMat = new THREE.MeshStandardMaterial({ color: 0xeafcff, metalness: .9, roughness: .1, emissive: 0x7fe0ff, emissiveIntensity: .6 });
+  const padMat = std(0xff4f73, { emissive: 0xff2050, emissiveIntensity: .3, roughness: .6 });
+  const zl = ZONE_B - ZONE_A, zc = (ZONE_A + ZONE_B) / 2;
+  for (const s of [-1, 1]) {                         // s=+1: 아래 날(면도날), s=-1: 위 날(누름판)
     const b = new THREE.Group(); scis.add(b);
-    const m = add(bladeGeo, steelMat, 0, s * .0027, 0, { parent: b, cast: true }); if (s < 0) m.scale.x = -1;   // 왼날은 거울
-    m.position.x = 0;
-    add(new THREE.TorusGeometry(.016, .0045, 8, 22), pinkMat, s * .019, s * .0017, .045, { parent: b, rx: Math.PI / 2, cast: true });   // 손잡이 고리
-    add(BXG(.006, .004, .03), pinkMat, s * .009, s * .0017, .02, { parent: b, ry: -s * .45 });
+    const y = s > 0 ? -.0022 : .0022;
+    const m = add(jawGeo, jawMat, 0, y, 0, { parent: b, cast: true }); if (s < 0) m.scale.x = -1;   // 왼날은 거울
+    add(BXG(.0055, .0072, zl), s > 0 ? razorMat : padMat, s * .003, y, zc, { parent: b });          // 잘리는 칸 (날 안쪽 모서리)
     blades.push({ s, g: b });
   }
-  add(CYL(.011, .011, .014, 20), pinkMat, 0, 0, 0, { parent: scis, cast: true });                 // 나사 (막이)
-  add(CYL(.005, .005, .016, 12), chromeMat, 0, 0, 0, { parent: scis });
+  add(CYL(.011, .011, .016, 20), pinkMat, 0, 0, 0, { parent: scis, cast: true });                 // 나사 (막이)
+  add(CYL(.005, .005, .018, 12), chromeMat, 0, 0, 0, { parent: scis });
+  // 가위 상자: 앞면은 어두운 판(날·줄이 잘 보이게) + 위쪽에 그림, 옆면은 민트·분홍 사선 줄무늬 (직접 그림)
+  const side = canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#f4fbff'; g.fillRect(0, 0, w, h); g.lineWidth = 30;
+    for (let i = -8; i < 10; i++) { g.strokeStyle = i % 2 ? '#35d8b4' : '#ff6fb0'; g.beginPath(); g.moveTo(i * 46, h + 10); g.lineTo(i * 46 + h + 20, -10); g.stroke(); }
+  });
+  const front = canvasTex(256, 212, (g, w, h) => {
+    g.fillStyle = '#0d1a26'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#35f0c4'; g.lineWidth = 8; g.strokeRect(6, 6, w - 12, h - 12);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#35f0c4'; g.font = 'bold 84px sans-serif'; g.fillText('✂', w / 2, h * .3);
+    g.fillStyle = '#ffd04a'; g.font = `40px ${FONT}`; g.fillText('싹둑', w / 2, h * .6);
+  });
+  const sideM = std(0xffffff, { map: side, roughness: .4, emissive: 0xffffff, emissiveMap: side, emissiveIntensity: .12 });
+  const frontM = std(0xffffff, { map: front, roughness: .5, emissive: 0xffffff, emissiveMap: front, emissiveIntensity: .45 });
+  const caseM = new THREE.Mesh(BXG(CASE.w, CASE.h, CASE.d), [sideM, sideM, paintDark, paintDark, frontM, paintDark]);
+  caseM.position.set(0, -CASE.bot + CASE.h / 2, CASE_Z); caseM.castShadow = caseM.receiveShadow = true; scis.add(caseM);
+  add(BXG(CASE.w + .006, .006, CASE.d + .006), chromeMat, 0, CASE_TOP, CASE_Z, { parent: scis });      // 윗 테
+  add(BXG(CASE.w + .004, .004, CASE.d + .004), chromeMat, 0, -CASE.bot, CASE_Z, { parent: scis });     // 바닥 덮개
+  // 기둥 + Y 수레 + 꼬인 전선
+  const postL = POST_TOP - (SY + CASE_TOP);
+  add(BXG(.018, postL, .018), chromeMat, 0, CASE_TOP + postL / 2, CASE_Z, { parent: scis });
+  add(BXG(.044, .024, .05), paintDark, 0, POST_TOP - SY + .006, CASE_Z, { parent: scis });
+  class Coil extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { const a = t * Math.PI * 2 * 22; return o.set(Math.cos(a) * .0065, t * postL, Math.sin(a) * .0065); } }
+  add(new THREE.TubeGeometry(new Coil(), 420, .0017, 5, false), std(0xf2f2ee, { roughness: .5 }), .026, CASE_TOP, CASE_Z + .014, { parent: scis });
+  // 상자 왼쪽에 튀어나온 가위 손잡이 고리 (꾸밈, 날과 같이 오므라듦)
+  for (const s of [-1, 1]) {
+    const g = new THREE.Group(); g.position.set(-CASE.w / 2, .02, CASE_Z + .02 + s * .003); scis.add(g);
+    add(BXG(.026, .005, .005), pinkMat, -.013, 0, 0, { parent: g });
+    add(new THREE.TorusGeometry(.012, .0035, 8, 22), pinkMat, -.036, 0, 0, { parent: g, cast: true });
+    deco.push({ s, g });
+  }
 }
-const carriage = add(BXG(.05, .03, .035), paintDark, 0, SY + .03, RAIL_Z, { cast: true });
-const armM = add(BXG(.012, .01, 1), chromeMat, 0, SY + .014, 0, { cast: true });                    // 수레 → 가위 (늘어나는 막대)
-const armDrop = add(BXG(.01, .02, .01), chromeMat, 0, SY + .007, 0);
+const xCar = add(BXG(.07, .03, .05), paintDark, 0, TOP_Y - .032, RAIL_Z);   // X 수레 (레일을 따라 옆으로)
+const boom = add(BXG(.018, .012, 1), chromeMat, 0, TOP_Y - .045, 0);        // Y 팔 (X 수레 → 가위 기둥, 앞뒤로 늘어남)
 function placeScissors() {
   scis.position.set(S.x, SY, S.z);
-  for (const B of blades) B.g.rotation.y = -B.s * S.ang;   // 오른날(+): -z 에서 +x 쪽으로 벌어짐
-  carriage.position.x = S.x;
-  const zb = S.z + .065, len = Math.max(.01, RAIL_Z - .018 - zb);
-  armM.position.set(S.x, SY + .014, zb + len / 2); armM.scale.z = len;
-  armDrop.position.set(S.x, SY + .007, zb);
+  for (const B of blades) B.g.rotation.y = B.s * S.ang;   // 오른날(+): +z 에서 +x 쪽으로 벌어짐
+  for (const D of deco) D.g.rotation.z = D.s * (.12 + .25 * S.ang / SC.open);
+  xCar.position.x = S.x;
+  const z0 = RAIL_Z, z1 = S.z + CASE_Z + .026, len = Math.max(.01, z1 - z0);
+  boom.position.set(S.x, TOP_Y - .045, z0 + len / 2); boom.scale.z = len;
 }
 
 // ================= 인형 + 줄 (줄 끝 = 진자) =================
@@ -384,15 +423,11 @@ function collide() {
   for (let pass = 0; pass < 2; pass++) {
     const dist = Math.hypot(rx, rz);
     if (dist < SC.guard) { if (dist < 1e-6) { rx = 0; rz = -SC.guard; } else { rx *= SC.guard / dist; rz *= SC.guard / dist; } }
-    for (const s of [-1, 1]) {
-      const dx = s * Math.sin(S.ang), dz = -Math.cos(S.ang);
-      const t = Math.max(0, Math.min(SC.BL, rx * dx + rz * dz)), cx = dx * t, cz = dz * t;
-      let nx = rx - cx, nz = rz - cz; const dd = Math.hypot(nx, nz), minD = SC.rr + SC.bt / 2;
-      if (dd < minD) { if (dd < 1e-7) { nx = -s * Math.cos(S.ang); nz = -Math.sin(S.ang); } else { nx /= dd; nz /= dd; } rx = cx + nx * minD; rz = cz + nz * minD; }
-    }
-    for (const [z0, z1, r] of [[.04, .055, .03], [.065, RAIL_Z - S.z, .006]]) {   // 손잡이 고리, 수레까지 막대 (나사 뒤쪽)
-      const cz = Math.max(z0, Math.min(z1, rz)), dd = Math.hypot(rx, rz - cz), minD = r + SC.rr;
-      if (dd < minD) { if (dd < 1e-7) { rx = minD; } else { rx *= minD / dd; rz = cz + (rz - cz) * minD / dd; } }
+    for (const s of [-1, 1]) {                       // 집게날 = 날 가운데 선을 따라 둥근 막대 (안쪽 모서리는 나사를 지나는 선)
+      const dx = s * Math.sin(S.ang), dz = Math.cos(S.ang), ox = s * Math.cos(S.ang) * SC.jw / 2, oz = -Math.sin(S.ang) * SC.jw / 2;
+      const t = Math.max(0, Math.min(SC.BL - SC.jw / 2, (rx - ox) * dx + (rz - oz) * dz)), cx = ox + dx * t, cz = oz + dz * t;
+      let nx = rx - cx, nz = rz - cz; const dd = Math.hypot(nx, nz), minD = SC.jw / 2 + SC.rr;
+      if (dd < minD) { if (dd < 1e-7) { nx = s * Math.cos(S.ang); nz = -Math.sin(S.ang); } else { nx /= dd; nz /= dd; } rx = cx + nx * minD; rz = cz + nz * minD; }
     }
   }
   if (rx !== ox || rz !== oz) { P.p.x += (rx - ox) / k; P.p.z += (rz - oz) / k; }
@@ -468,9 +503,9 @@ function stepFalling(dt) {
 }
 
 // ================= 판정 =================
-// 떼는 순간: 가위 높이의 줄 자리를 나사 기준으로 봄. u = 칼날 방향(안쪽)으로 나사에서 줄까지, v = 옆으로 어긋남.
+// 떼는 순간: 가위 높이의 줄 자리를 나사 기준으로 봄. u = 날 방향(앞쪽)으로 나사에서 줄까지, v = 옆으로 어긋남.
 function evaluate() {
-  const k = ropeAt(_r), u = S.z - _r.z, v = _r.x - S.x, half = u * Math.tan(S.ang);
+  const k = ropeAt(_r), u = _r.z - S.z, v = _r.x - S.x, half = u * Math.tan(S.ang);
   const res = { u, v, k };
   if (!P || P.fallen) { res.kind = 'miss'; return res; }
   const inside = u > 0 && u < SC.BL + SC.rr && Math.abs(v) < half + SC.rr * .5;
@@ -573,7 +608,7 @@ function resetPlush() {                               // 설정의 '인형 초�
 }
 
 // ================= 진행 =================
-// idle → right(① 누르는 동안 옆으로) → back(② 기다림) → fwd(② 누르는 동안 안쪽으로) → snip(닫힘) → ret(돌아감) → idle
+// idle → right(① 누르는 동안 옆으로) → back(② 기다림) → fwd(② 누르는 동안 앞으로) → snip(닫힘) → ret(돌아감) → idle
 const game = { phase: 'idle', time: 0, sec: -1, endAt: -1e9, last: null, misses: 0, holdR: false, holdB: false, auto: null, tries: 0 };
 let pendingWin = null;
 function setGuide(t) { $('guide').textContent = t; }
@@ -597,7 +632,7 @@ function insertCoin() {
 function pressRight(on) {
   if (game.phase !== 'right') return;
   if (on) { game.holdR = true; setButtons(); }
-  else if (game.holdR) { game.holdR = false; game.phase = 'back'; setGuide('② ✂ 버튼을 누르는 동안 안쪽으로 · 떼면 싹둑!'); setButtons(); }
+  else if (game.holdR) { game.holdR = false; game.phase = 'back'; setGuide('② ✂ 버튼을 누르는 동안 가위가 앞으로 · 떼면 싹둑!'); setButtons(); }
 }
 function pressBack(on) {
   if (on && (game.phase === 'right' || game.phase === 'back')) { game.holdR = false; game.phase = 'fwd'; game.holdB = true; setGuide('떼는 순간 싹둑!'); setButtons(); }
@@ -624,7 +659,7 @@ function snipDone() {                                 // 칼날이 다 닫힌 �
   } else {
     if (res.kind === 'tip' || res.kind === 'deep') {   // 닫히는 칼날에 밀려 줄이 바깥쪽으로 미끄러짐 → 흔들림
       const push = res.kind === 'tip' ? Math.min(.02, SC.BL - res.u + .004) : .006;
-      P.p.z -= push / res.k;
+      P.p.z += push / res.k;
     }
     game.misses++; sfx.miss();
     const cm = x => (Math.round(Math.abs(x) * 1000) / 10).toFixed(1);
@@ -634,7 +669,7 @@ function snipDone() {                                 // 칼날이 다 닫힌 �
   saveRope(); updateRopeInfo();
 }
 let toastOnce = false;
-const TIPS = ['화면을 끌어 옆에서 보면 깊이를 맞추기 쉬워요', '바닥 격자에 비친 가위·줄 그림자를 비교해 봐요', '줄이 흔들리면 멈출 때까지 기다렸다 코인을 넣어도 돼요', '가위 나사 바로 앞(칼날 뿌리 쪽)에 줄이 왔을 때 떼요'];
+const TIPS = ['화면을 끌어 옆에서 보면 깊이를 맞추기 쉬워요', '바닥 격자에 비친 가위·줄 그림자를 비교해 봐요', '줄이 흔들리면 멈출 때까지 기다렸다 코인을 넣어도 돼요', '날 뿌리의 은색 면도날 칸에 줄이 왔을 때 떼요'];
 // 슬로모션: 마지막 가닥이 끊기는 순간부터 인형이 구덩이에 닿을 때까지
 const SLOW_K = .25, slow = { on: false, k: 1, P: null, until: 0 };
 function onWin() {
@@ -661,9 +696,9 @@ function stepGame(dt) {
     }
     if (game.phase === 'right' && game.holdR) { S.x = Math.min(XMAX, S.x + SC.vx * dt); if (Math.floor(fx.t * 8) !== game.mt) { game.mt = Math.floor(fx.t * 8); sfx.motor(); } }
     if (game.phase === 'fwd' && game.holdB) {
-      S.z = Math.max(ZMIN, S.z - SC.vz * dt);
+      S.z = Math.min(ZMAX, S.z + SC.vz * dt);
       if (Math.floor(fx.t * 8) !== game.mt) { game.mt = Math.floor(fx.t * 8); sfx.motor(); }
-      if (S.z <= ZMIN) { game.holdB = false; snip(); }  // 끝까지 가면 저절로 싹둑
+      if (S.z >= ZMAX) { game.holdB = false; snip(); }  // 끝까지 가면 저절로 싹둑
     }
   } else if (p === 'snip') {
     snipT += dt;
@@ -671,7 +706,7 @@ function stepGame(dt) {
     if (snipT >= SC.closeT && !game.snipped) { game.snipped = true; snipDone(); }
     if (snipT >= SC.closeT + SC.holdT && game.phase === 'snip') { game.snipped = false; game.phase = P && P.fallen ? 'won' : 'ret'; S.hit = false; }
   } else if (p === 'ret') {
-    if (S.z < HOME.z) S.z = Math.min(HOME.z, S.z + SC.ret * dt);
+    if (S.z > HOME.z) S.z = Math.max(HOME.z, S.z - SC.ret * dt);
     else if (S.x > HOME.x) { S.x = Math.max(HOME.x, S.x - SC.ret * dt); S.ang = Math.min(SC.open, S.ang + dt * 2); }
     else { S.ang = SC.open; S.hit = true; game.phase = 'idle'; game.endAt = performance.now(); setButtons();
       if (game.last.kind !== 'cut') setGuide(coins > 0 ? '코인을 넣고 또 해 봐요' : '코인이 다 떨어졌어요'); }
@@ -683,7 +718,7 @@ function autoPlay() {
   const A = game.auto, p = game.phase;
   if (p === 'right') { if (!game.holdR) pressRight(true); if (S.x >= A.x - 1e-4 || S.x >= XMAX) pressRight(false); }
   else if (p === 'back') pressBack(true);
-  else if (p === 'fwd' && P) { ropeAt(_r); if (S.z - _r.z <= A.u) { game.auto = null; pressBack(false); } }
+  else if (p === 'fwd' && P) { ropeAt(_r); if (_r.z - S.z <= A.u) { game.auto = null; pressBack(false); } }
 }
 
 // ================= 팝업 =================
@@ -769,8 +804,9 @@ function resize() {
 window.addEventListener('resize', resize);
 const look = new THREE.Vector3();
 const view = { t: AUTO ? (QS.get('view') === '0' ? 0 : 1) : 0, goal: AUTO ? (QS.get('view') === '0' ? 0 : 1) : 0, idle: 0 };
+const FOV0 = 40;
 function camDist(k) {
-  const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect), tv = Math.tan(vf / 2), th = Math.tan(hf / 2);
+  const vf = FOV0 * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect), tv = Math.tan(vf / 2), th = Math.tan(hf / 2);
   const play = Math.max(.34 / th, .36 / tv) + .3;
   const full = Math.max(.55 / th, 1.15 / tv) + .35;
   return full + (play - full) * k;
@@ -799,6 +835,35 @@ const zoom = { k: 0, goal: 0, y: 0, at: { x: 0, z: 0 } }, _zl = new THREE.Vector
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', e => { orbit.zoom = Math.max(.4, Math.min(1.3, orbit.zoom * (1 + e.deltaY * .001))); }, { passive: true });
 }
+// 움직이는 동안 확대: 가위와 줄이 둘 다 꽉 차게 가까이 — 오른쪽 앞에서 조금 내려다봄(깊이가 보이게).
+// 천장 앞·옆 모서리에 시야가 가리지 않게 내려다보는 각도를 제한 (전엔 카메라가 천장 위로 가서 화면이 까맣게 됐음)
+const ACT_YAW = .42, ACT_ELEV = .9, CEIL_Y = TOP_Y - .04;
+const act = { k: 0, look: new THREE.Vector3(), r: 1, phi: 1, ok: false }, _al = new THREE.Vector3(), _cn = new THREE.Vector3(), _vx = new THREE.Vector3(), _vy = new THREE.Vector3(), _vz = new THREE.Vector3(), _L = new THREE.Vector3(), _sph2 = new THREE.Spherical();
+function capPhi(L, theta, phi, r) {
+  const hx = Math.sin(theta), hz = Math.cos(theta);
+  let dh = r * Math.sin(phi);
+  if (hz > 1e-3) dh = Math.min(dh, (CAB.d - L.z) / hz);
+  if (Math.abs(hx) > 1e-3) dh = Math.min(dh, (CAB.w - Math.sign(hx) * L.x) / Math.abs(hx));
+  return Math.max(phi, Math.PI / 2 - Math.atan2(CEIL_Y - L.y, Math.max(.03, dh)));
+}
+function actionTarget(dt, theta) {
+  let rx, rz; if (P && !P.fallen) { ropeAt(_r); rx = _r.x; rz = _r.z; } else { rx = S.x; rz = S.z + SC.BL; }
+  const x0 = Math.min(S.x - .045, rx - .03), x1 = Math.max(S.x + .045, rx + .03);     // 집게날 V + 줄만 꽉 차게
+  const z0 = Math.min(S.z - .015, rz - .03), z1 = Math.max(S.z + SC.BL + .005, rz + .03);
+  const y0 = SY - .02, y1 = SY + .03;
+  _al.set((x0 + x1) / 2, SY + .01, (z0 + z1) / 2);
+  let phi = Math.PI / 2 - ACT_ELEV, r = act.ok ? act.r : 1;
+  phi = capPhi(_al, theta, phi, r);
+  _vz.setFromSphericalCoords(1, phi, theta); _vx.set(Math.cos(theta), 0, -Math.sin(theta)); _vy.crossVectors(_vz, _vx);
+  const tv = Math.tan(FOV0 * Math.PI / 360) * .86, th = tv * camera.aspect;
+  r = .3;
+  for (let i = 0; i < 8; i++) {
+    _cn.set(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0).sub(_al);
+    const cz = _cn.dot(_vz); r = Math.max(r, cz + Math.abs(_cn.dot(_vx)) / th, cz + Math.abs(_cn.dot(_vy)) / tv);
+  }
+  if (!dt || !act.ok) { act.look.copy(_al); act.r = r; act.phi = phi; act.ok = true; return; }
+  const a = Math.min(1, dt * 4); act.look.lerp(_al, a); act.r += (r - act.r) * a; act.phi += (phi - act.phi) * a;
+}
 function updateCamera(dt = 0) {
   if (dt && !AUTO) {
     const busy = game.phase !== 'idle' || modalOpen();
@@ -812,15 +877,29 @@ function updateCamera(dt = 0) {
   _sph.setFromVector3(camera.position.clone().sub(look));
   _sph.theta += orbit.yaw; _sph.phi = Math.min(1.5, Math.max(.15, _sph.phi - orbit.pitch)); _sph.radius *= orbit.zoom;
   camera.position.setFromSpherical(_sph).add(look);
+  _cp.copy(look);
+  const moving = ['right', 'back', 'fwd', 'snip', 'ret'].includes(game.phase) && !QS.has('noact');
+  if (dt) act.k += ((moving ? 1 : 0) - act.k) * Math.min(1, dt * 2.5); else if (AUTO) act.k = moving ? 1 : 0;
+  if (!moving && act.k < .001) act.ok = false;
+  if (act.k > .001) {                                  // 기본 카메라 ↔ 확대 카메라: 보는 점·각도·거리를 같이 섞음 (중간에도 천장에 안 가림)
+    const th2 = _sph.theta + ACT_YAW;
+    actionTarget(dt, th2);
+    const e = act.k * act.k * (3 - 2 * act.k);
+    _L.lerpVectors(look, act.look, e);
+    const theta = _sph.theta + (th2 - _sph.theta) * e, r = _sph.radius + (act.r * orbit.zoom - _sph.radius) * e;
+    const phi = capPhi(_L, theta, Math.min(1.5, Math.max(.15, _sph.phi + (act.phi - orbit.pitch * .5 - _sph.phi) * e)), r);
+    _sph2.set(r, phi, theta); camera.position.setFromSpherical(_sph2).add(_L); _cp.copy(_L);
+  }
   if (dt) zoom.k += (zoom.goal - zoom.k) * Math.min(1, dt * 2.6);
   if (zoom.k > .001) {
     const B = P && P.body, fy = B && zoom.goal ? Math.max(DECK_Y - .1, Math.min(0, B.position.y)) : 0;
     zoom.y += ((B && zoom.goal ? fy - SY + .05 : 0) - zoom.y) * Math.min(1, (dt || 1) * 3);
     const e = zoom.k * zoom.k * (3 - 2 * zoom.k), zx = zoom.at.x, zz = zoom.at.z;
-    _zl.set(zx, SY - .05 + zoom.y * .7, zz - .02);
-    _zp.set(zx + .34, SY + .12 + zoom.y * .3, zz + .66);
-    camera.position.lerp(_zp, e); _cp.copy(look).lerp(_zl, e); camera.lookAt(_cp);
-  } else camera.lookAt(look);
+    _zl.set(zx, SY - .05 + zoom.y * .7, zz + .03);
+    _zp.set(zx + .34, SY + .12 + zoom.y * .3, zz + .7);
+    camera.position.lerp(_zp, e); _cp.lerp(_zl, e);
+  }
+  camera.lookAt(_cp);
 }
 
 // ================= 그래픽 품질 =================
@@ -892,7 +971,7 @@ function loop(now) {
 let lastSec = -1;
 function setGuideTimer() {
   if (game.sec === lastSec) return; lastSec = game.sec;
-  setGuide((game.phase === 'right' ? '① ➡ 누르는 동안 옆으로' : '② ✂ 누르는 동안 안쪽으로 · 떼면 싹둑') + `  ⏱ ${game.sec}`);
+  setGuide((game.phase === 'right' ? '① ➡ 누르는 동안 옆으로' : '② ✂ 누르는 동안 앞으로 · 떼면 싹둑') + `  ⏱ ${game.sec}`);
 }
 
 // ================= 시작 =================
@@ -901,7 +980,7 @@ if (!loadRope()) newPlush(QS.has('hx') ? { hx: +QS.get('hx'), hz: +(QS.get('hz')
 updateRopeInfo(); setButtons(); placeScissors();
 dinoReady.then(() => { if (P && !P.fallen) { P.p.copy(P.H).y -= P.L; P.q.copy(P.p); } });
 updateCamera(); render();
-window.__cut = { S, SC, ZONE_A, ZONE_B, P: () => P, ropeAt: () => { ropeAt(_r); return { x: _r.x, z: _r.z }; }, evaluate, aim: (x, u) => { game.auto = { x, u }; }, slow, zoom, finishWin, resetPlush, newPlush,
+window.__cut = { act, S, SC, ZONE_A, ZONE_B, P: () => P, ropeAt: () => { ropeAt(_r); return { x: _r.x, z: _r.z }; }, evaluate, aim: (x, u) => { game.auto = { x, u }; }, slow, zoom, finishWin, resetPlush, newPlush,
   game, insertCoin, pressRight, pressBack, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin };
 raf(loop);
 </script>
