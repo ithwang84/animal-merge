@@ -450,6 +450,7 @@ function stepFalling(dt) {
   world.step(dt);
   for (const F of [...falling]) {
     F.t += dt; F.P.mesh.position.copy(F.b.position); F.P.mesh.quaternion.copy(F.b.quaternion);
+    if (F.P === slow.P && F.b.position.y < DECK_Y - .04) landed();
     if (F.t > 4) { world.removeBody(F.b); scene.remove(F.P.mesh); scene.remove(F.P.line); falling.splice(falling.indexOf(F), 1); }
   }
 }
@@ -535,6 +536,7 @@ const sfx = {
   push() { tone(220, .12, { type: 'square', vol: .06, slide: .6 }); },
   clack() { tone(1900, .04, { type: 'square', vol: .09 }); tone(1200, .06, { type: 'square', vol: .07, delay: .035 }); },
   tick() { tone(1500, .03, { type: 'square', vol: .06 }); },
+  whoosh() { tone(900, 1.4, { type: 'sine', vol: .07, slide: .35 }); tone(1350, 1.4, { type: 'sine', vol: .035, slide: .35, delay: .05 }); },
   win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, { type: 'triangle', vol: .12, delay: i * .1 })); },
   miss() { tone(330, .25, { type: 'triangle', vol: .08, slide: .7 }); tone(262, .35, { type: 'triangle', vol: .08, delay: .2, slide: .7 }); },
   dance() {
@@ -639,10 +641,18 @@ function afterPress(res) {
   }
   setButtons();
 }
+// 슬로모션: 집게가 벌어지는 순간부터 인형이 구멍에 들어갈 때까지 게임 전체를 느리게 (결과는 이미 정해짐 — 보기만 느리게)
+const SLOW_K = .25, slow = { on: false, k: 1, P: null, until: 0 };
 function onWin(P) {
-  const S = SIZES[P.si]; pendingWin = { lv: P.lv, si: P.si };
-  sfx.win(); vib(60); fx.win = 3; saveRing();
-  if (!QS.has('nopop')) setTimeout(showWin, AUTO ? 50 : 1900);
+  pendingWin = { lv: P.lv, si: P.si }; saveRing();
+  slow.on = true; slow.P = P; slow.until = performance.now() + 6000;      // 혹시 안 떨어져도 6초 뒤엔 풀림
+  sfx.whoosh(); vib(30);
+}
+function landed() {                                   // 인형이 구멍에 쏙 → 원래 빠르기, 축하, 당첨 창
+  if (!slow.P) return;
+  slow.on = false; slow.P = null;
+  sfx.win(); vib(60); fx.win = 3;
+  if (!QS.has('nopop')) setTimeout(showWin, AUTO ? 50 : 700);
 }
 function tidy() {                                     // 남은 인형이 적으면 직원이 빈 집게를 채움 (보이게, 알림)
   const left = clips.filter(C => C.P).length;
@@ -838,14 +848,16 @@ let last = performance.now(), acc = 0;
 function loop(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   if (dt > 0) {
-    acc += !AUTO && Math.abs(dt - FIX) < .0015 ? FIX : dt;
+    if (slow.on && now > slow.until) landed();
+    slow.k += ((slow.on ? SLOW_K : 1) - slow.k) * Math.min(1, dt * (slow.on ? 12 : 4));
+    acc += (!AUTO && Math.abs(dt - FIX) < .0015 ? FIX : dt) * slow.k;
     let n = 0;
     while (acc >= FIX && n < 5) { acc -= FIX; n++; stepGame(FIX); }
     if (n === 5) acc = 0;
     placeHanging();
     updateCamera(dt); animateFx(dt); watchPerf(dt);
     const p = game.phase;
-    music.update(fx.win > 0 || p === 'press' ? 'off' : p === 'ready' ? 'tense' : now - game.endAt < 2500 ? 'off' : 'fun', p === 'ready' && game.time <= 5);
+    music.update(fx.win > 0 || slow.on || p === 'press' ? 'off' : p === 'ready' ? 'tense' : now - game.endAt < 2500 ? 'off' : 'fun', p === 'ready' && game.time <= 5);
     // 발열 줄이기: 원판은 늘 돌지만, 기다리는 중 4초 넘게 안 만지면 30번/초, 30초 넘으면 20번/초만 그림
     const calm = !AUTO && p === 'idle' && fx.win <= 0 && !modalOpen() && Math.abs(view.goal - view.t) < .01 ? now - lastInput : 0;
     const gap = calm > 30000 ? 48 : calm > 4000 ? 30 : 0;
@@ -863,7 +875,7 @@ dinoReady.then(() => { for (const C of clips) if (C.P && C.P.mesh) { jawPoint(C,
 updateCamera(); render();
 // 시험용: 지금부터 집게 i 가 누르개 아래 '어긋남 d(m)' 자리에 올 때 닿도록 누르기까지 남은 시간(초)
 const timeToPress = (i, d = 0) => { const C = clips[i]; let t = (wrap(C.a + ringAngle - PRESS_A) - d / RP) / -OMEGA - PRESS.down; t %= PERIOD; if (t < 0) t += PERIOD; return t; };
-window.__clip = { resetPlushes, zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
+window.__clip = { slow, resetPlushes, zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
 raf(loop);
 </script>
 </body>
