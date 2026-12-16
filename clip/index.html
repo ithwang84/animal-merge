@@ -172,13 +172,13 @@ const FONT = '"Black Han Sans", "Do Hyeon", sans-serif';
 // ================= 기계 값 (미터·초) =================
 const N = 20;                                        // 집게 수
 const RC = .34;                                      // 집게 가운데(용수철)가 놓인 원 반지름
-const OMEGA = -.6;                                   // 원판 도는 빠르기 (rad/s, 앞에서 보면 왼쪽 → 오른쪽으로 지나감) → 한 바퀴 10.5초, 집게 사이 0.52초
+const OMEGA = -.4;                                   // 원판 도는 빠르기 (rad/s, 앞에서 보면 왼쪽 → 오른쪽으로 지나감) → 한 바퀴 15.7초, 집게 사이 0.79초
 const PRESS_A = Math.PI / 2;                         // 누르개 자리 (정면)
-const PRESS = { down: .16, push: .05, hold: .1, up: .22, travel: .045 };   // 누르개: 내려가는 시간(누른 뒤 닿을 때까지), 머무름, 올라감, 움직이는 거리
+const PRESS = { down: .7, push: .15, hold: .3, up: .6, travel: .1 };   // 누르개: 천천히 같은 빠르기로 내려와 .7초 뒤 닿음 → 꾹 누름 → 머무름 → 올라감   // 누르개: 내려가는 시간(누른 뒤 닿을 때까지), 머무름, 올라감, 움직이는 거리
 // 크기별: 그림 배율, 나오는 비율, 집게를 '완전히' 벌리려면 누르개 가운데와 집게 단추 가운데가 이만큼(m) 안에 있어야 함
 const SIZES = [{ s: .36, w: .55, win: .016, tag: '' }, { s: .45, w: .3, win: .011, tag: '큰 ' }, { s: .54, w: .15, win: .008, tag: '왕 ' }];
 const NEAR = .012;                                   // 완전히는 못 벌려도 '살짝' 눌리는 범위 (아깝다)
-const ROUND_T = 15;
+const ROUND_T = 20;                                   // 한 바퀴(15.7초)보다 길게: 원하는 인형을 기다릴 수 있게
 const IW = .52, ID = .52, TOP_Y = .5, DECK_Y = -.62; // 안쪽 반폭·반깊이, 유리 천장, 바닥
 const HOLE = { x: 0, z: .34, w: .3, d: .26 };          // 인형 떨어지는 구멍 (누르개 바로 아래)
 const STRING_L = [.03, .11];                         // 줄 길이: 짝수 집게는 짧게, 홀수는 길게 (빽빽해도 안 부딪히게)
@@ -197,14 +197,14 @@ const DPR = window.devicePixelRatio || 1;
 renderer.setPixelRatio(Math.min(1.5, DPR));
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .8;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, 1, .03, 40);
 { const env = buildRoomEnv(renderer); scene.environment = env; scene.background = env; }
-scene.backgroundBlurriness = .22; scene.backgroundIntensity = .3;
-scene.add(new THREE.HemisphereLight(0x9aa0ff, 0x1a0f24, .5));
-const frontL = new THREE.DirectionalLight(0xfff0e0, 1.0); frontL.position.set(-.6, 2.5, 3.5); scene.add(frontL);
-const inner = new THREE.SpotLight(0xffffff, 1.2, 0, .95, .7, 2);
+scene.backgroundBlurriness = .22; scene.backgroundIntensity = .12;
+scene.add(new THREE.HemisphereLight(0x9aa0ff, 0x1a0f24, .35));
+const frontL = new THREE.DirectionalLight(0xfff0e0, .6); frontL.position.set(-.6, 2.5, 3.5); scene.add(frontL);
+const inner = new THREE.SpotLight(0xfff4ec, .75, 0, .95, .7, 2);
 inner.position.set(.05, TOP_Y - .06, .5); inner.target.position.set(0, -.2, .05); scene.add(inner, inner.target);
 inner.castShadow = true; inner.shadow.mapSize.set(1024, 1024); inner.shadow.bias = -.0004;
 Object.assign(inner.shadow.camera, { near: .2, far: 2 });
@@ -212,12 +212,12 @@ Object.assign(inner.shadow.camera, { near: .2, far: 2 });
 // ================= 재질 =================
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: .55, metalness: 0, ...o });
 const chromeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: .1 });
-const paint = new THREE.MeshPhysicalMaterial({ color: 0xf4f0ff, metalness: .15, roughness: .3, clearcoat: 1, clearcoatRoughness: .05 });
+const paint = new THREE.MeshPhysicalMaterial({ color: 0xbdb3d4, metalness: .15, roughness: .3, clearcoat: 1, clearcoatRoughness: .05 });
 const paintDark = new THREE.MeshPhysicalMaterial({ color: 0x3a1858, metalness: .45, roughness: .38, clearcoat: .9, clearcoatRoughness: .08 });
 const glassMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: .03, transparent: true, opacity: .1, envMapIntensity: 1.6, depthWrite: false });
 const acrylMat = new THREE.MeshPhysicalMaterial({ color: 0xdff4ff, metalness: 0, roughness: .08, transmission: 0, transparent: true, opacity: .42, envMapIntensity: 1.4, depthWrite: false });
-const clipMat = new THREE.MeshPhysicalMaterial({ color: 0xeaf6ff, metalness: 0, roughness: .12, transparent: true, opacity: .7, envMapIntensity: 1.6 });
-const neonPink = new THREE.MeshBasicMaterial({ color: hdr(0xff4fd8, 2.6) }), neonViolet = new THREE.MeshBasicMaterial({ color: hdr(0x9a5cff, 2.6) });
+const clipMat = new THREE.MeshPhysicalMaterial({ color: 0xc4d2e0, metalness: 0, roughness: .2, transparent: true, opacity: .75, envMapIntensity: 1 });
+const neonPink = new THREE.MeshBasicMaterial({ color: hdr(0xff4fd8, 1.5) }), neonViolet = new THREE.MeshBasicMaterial({ color: hdr(0x9a5cff, 1.5) });
 const fx = { bulbs: null, bulbPos: [], btn: null, win: 0, t: 0 };
 
 const add = (geo, mat, x, y, z, o = {}) => {
@@ -239,7 +239,7 @@ const BXG = (w, h, d) => new THREE.BoxGeometry(w, h, d), CYL = (a, b, h, n = 24)
   add(BXG(OW * 2 + .03, .06, OD * 2 + .03), paintDark, 0, FLOOR + .03, 0);
   // 바닥: 알록달록한 공(장식) + 앞쪽 가운데 구멍 (인형이 여기로 떨어져 나오는 곳으로 감)
   add(BXG(IW * 2, .02, ID * 2), std(0x2a1440, { roughness: .9 }), 0, DECK_Y - .01, 0);
-  const balls = [], bm = new THREE.Matrix4(), bc = new THREE.Color(), PAL = [0xff7ad9, 0x9fe8ff, 0xffe066, 0xb59cff, 0xffffff, 0x7dffc4];
+  const balls = [], bm = new THREE.Matrix4(), bc = new THREE.Color(), PAL = [0xd8609f, 0x7fb8d0, 0xd8bc58, 0x9a84d8, 0xc8c2d4, 0x68c8a0];
   for (let k = 0; balls.length < 520 && k < 5000; k++) {
     const x = (Math.random() * 2 - 1) * (IW - .03), z = (Math.random() * 2 - 1) * (ID - .03);
     if (Math.abs(x - HOLE.x) < HOLE.w / 2 + .03 && Math.abs(z - HOLE.z) < HOLE.d / 2 + .03) continue;
@@ -292,7 +292,7 @@ const BXG = (w, h, d) => new THREE.BoxGeometry(w, h, d), CYL = (a, b, h, n = 24)
     neonText(g, '타이밍 맞춰 누르면 인형이 쏙!', w / 2, h * .86, 38, '#c9a8ff', FONT);
   });
   const SW = OW * 2 - .04, SH = SW * 300 / 1024;
-  add(BXG(SW, SH, .02), std(0x000000, { map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 1.6 }), 0, TOP_Y + .08 + SH / 2, OD - .01);
+  add(BXG(SW, SH, .02), std(0x000000, { map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 1 }), 0, TOP_Y + .08 + SH / 2, OD - .01);
   add(BXG(SW + .03, SH + .03, .04), paintDark, 0, TOP_Y + .08 + SH / 2, OD - .035);
   const pts = [], nB = 24;
   for (let i = 0; i < nB; i++) { const x = -SW / 2 + SW * i / nB; pts.push([x, TOP_Y + .08 + SH + .012], [-x, TOP_Y + .08 - .012]); }
@@ -314,7 +314,7 @@ const ring = new THREE.Group(); ring.position.y = RING_Y; scene.add(ring);
   const RR = RC - .12, prof = [];
   for (let k = 0; k <= 16; k++) { const t = k / 16; prof.push(new THREE.Vector2(.02 + (RR - .02) * t, .2 - .17 * Math.pow(t, 1.35))); }
   const stripes = canvasTex(1024, 64, (g, w, h) => { for (let k = 0; k < 24; k++) { g.fillStyle = k % 2 ? '#f6f2ff' : '#ffc8ee'; g.fillRect(w * k / 24, 0, w / 24 + 1, h); } });
-  const canopy = new THREE.MeshPhysicalMaterial({ color: 0xd6d0e0, map: stripes, roughness: .7, clearcoat: 0, side: THREE.DoubleSide, envMapIntensity: .6, emissive: 0xffffff, emissiveMap: stripes, emissiveIntensity: .03 });
+  const canopy = new THREE.MeshPhysicalMaterial({ color: 0xaaa2b8, map: stripes, roughness: .7, clearcoat: 0, side: THREE.DoubleSide, envMapIntensity: .6, emissive: 0xffffff, emissiveMap: stripes, emissiveIntensity: 0 });
   add(new THREE.LatheGeometry(prof, 72), canopy, 0, 0, 0, { parent: ring, cast: true });
   for (let k = 0; k < 24; k++) {                       // 물결 가장자리
     const a = (k + .5) / 24 * Math.PI * 2;
@@ -351,7 +351,7 @@ const presser = new THREE.Group(); scene.add(presser);
   add(BXG(.07, .03, ID - pz + .03), paintDark, px, TOP_Y - .03, (ID + pz) / 2);          // 앞 천장에서 뻗은 받침
   add(CYL(.034, .034, .1, 28), pink, px, HY, pz, { cast: true });                        // 누르개 몸통
   add(new THREE.TorusGeometry(.035, .004, 8, 32), new THREE.MeshBasicMaterial({ color: hdr(0xff4fd8, 1.2) }), px, HY - .045, pz, { rx: Math.PI / 2 });
-  fx.arrow = add(new THREE.ConeGeometry(.016, .03, 3), new THREE.MeshBasicMaterial({ color: hdr(0xffe066, 1.6) }), px, RING_Y + PAD_UP + .03, pz + .05, { rx: Math.PI, recv: false });   // ▼ 여기를 눌러요
+  fx.arrow = add(new THREE.ConeGeometry(.016, .03, 3), new THREE.MeshBasicMaterial({ color: hdr(0xffe066, 1.1) }), px, RING_Y + PAD_UP + .03, pz + .05, { rx: Math.PI, recv: false });   // ▼ 여기를 눌러요
   presser.position.set(px, RING_Y, pz);
   fx.plunger = new THREE.Group(); fx.plunger.position.y = PAD_UP; presser.add(fx.plunger);
   const rodL = HY - .05 - RING_Y - PAD_UP + PRESS.travel + PUSH + .03;
@@ -359,7 +359,7 @@ const presser = new THREE.Group(); scene.add(presser);
   fx.pad = add(CYL(.021, .023, .014, 24), std(0xff3d9a, { emissive: 0xff3d9a, emissiveIntensity: .6 }), 0, .007, 0, { parent: fx.plunger, cast: true });
   // 조준 빛: 누르개 바로 아래를 가리키는 가는 빛줄기
   const BL = RING_Y - DECK_Y - .05;
-  fx.beam = add(CYL(.002, .002, BL, 8), new THREE.MeshBasicMaterial({ color: hdr(0xff3d9a, 2), transparent: true, opacity: .35, depthWrite: false }), px, RING_Y - BL / 2, pz + .001, { recv: false });
+  fx.beam = add(CYL(.002, .002, BL, 8), new THREE.MeshBasicMaterial({ color: hdr(0xff3d9a, 1.3), transparent: true, opacity: .3, depthWrite: false }), px, RING_Y - BL / 2, pz + .001, { recv: false });
 }
 
 // ================= 인형 (매달림: 진자 / 떨어짐: 물리) =================
@@ -461,25 +461,35 @@ let ringAngle = 0;                                   // 원판 회전 (집게 i 
 const press = { t: -1, judged: false };
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 // 누르개 바로 아래에 가장 가까운 집게와 그 어긋난 거리(m, 둘레 방향, +면 아직 안 온 쪽)
-function nearestClip() {
-  let best = null;
-  for (const C of clips) { const d = wrap(C.a + ringAngle - PRESS_A) * RP; if (!best || Math.abs(d) < Math.abs(best.d)) best = { C, d }; }
-  return best;
+function evaluate(ang) {                              // 원판 각도가 ang 일 때 누르개가 닿으면 어떻게 되나 (보이는 위치만으로 정해짐)
+  let C = null, d = 0;
+  for (const K of clips) { const dd = wrap(K.a + ang - PRESS_A) * RP; if (!C || Math.abs(dd) < Math.abs(d)) { C = K; d = dd; } }
+  const P = C.P, S = P ? SIZES[P.si] : SIZES[0], ad = Math.abs(d), res = { d, C, P, size: P ? P.si : -1 };
+  const BW = (CL.btnR + .021) * CLIP_S;                // 누르개가 단추에 걸치는 범위 (이보다 멀면 옆으로 헛누름)
+  if (ad <= S.win) { res.kind = P ? 'win' : 'empty'; res.deep = PUSH; res.open = true; }
+  else if (ad <= S.win + NEAR) { res.kind = P ? 'near' : 'empty'; res.deep = PUSH * .4; res.open = true; }   // 단추 가장자리: 덜 눌림
+  else { res.kind = 'miss'; res.deep = ad < BW ? 0 : PUSH + .015; res.open = false; }
+  return res;
 }
+const nearestClip = () => evaluate(ringAngle);
 function startPress() {
   if (press.t >= 0) return false;
-  press.t = 0; press.judged = false; press.deep = PUSH + .015; press.C = null; sfx.push(); vib(12); return true;
+  // 누르개는 늘 같은 빠르기로 내려오니, 닿는 순간의 원판 각도를 지금 정확히 알 수 있음 (아래 stepGame 과 같은 순서로 계산)
+  let t = 0, ang = ringAngle; do { ang += OMEGA * FIX; t += FIX; } while (t < PRESS.down);
+  press.res = evaluate(ang); press.t = 0; press.judged = false; press.deep = press.res.deep; press.C = null; sfx.push(); vib(12);
+  if (press.res.kind === 'win') zoom.goal = 1;         // 맞는 타이밍이면 내려오는 동안 집게 쪽으로 확대
+  return true;
 }
 function stepPress(dt) {
   if (press.t < 0) return;
   press.t += dt;
   const { down, push, hold, up, travel } = PRESS, T1 = down + push, T2 = T1 + hold;
   let y;
-  if (press.t < down) y = PAD_UP - travel * Math.pow(press.t / down, 2);                  // 단추에 닿을 때까지
+  if (press.t < down) y = PAD_UP - travel * press.t / down;                               // 단추에 닿을 때까지 (늘 같은 빠르기)
   else if (press.t < T1) y = CAP_TOP - press.deep * (press.t - down) / push;               // 맞았으면 손잡이를 꾹 (빗나가면 옆으로 헛누름)
   else if (press.t < T2) y = CAP_TOP - press.deep;
   else if (press.t < T2 + up) y = CAP_TOP - press.deep + (PAD_UP - CAP_TOP + press.deep) * (press.t - T2) / up;
-  else { y = PAD_UP; press.t = -1; }
+  else { y = PAD_UP; press.t = -1; setButtons(); }
   fx.plunger.position.y = y;
   if (!press.judged && press.t >= down) { press.judged = true; judge(); }
   if (press.C) {                                                                          // 누르개를 따라 손잡이가 내려감
@@ -489,12 +499,9 @@ function stepPress(dt) {
 }
 // 닿는 순간 판정: 단추 가운데와 누르개 가운데가 얼마나 맞았나 (보이는 것만으로 정해짐)
 function judge() {
-  const { C, d } = nearestClip(), P = C.P, S = P ? SIZES[P.si] : SIZES[0];
-  const ad = Math.abs(d), res = { d, C, size: P ? P.si : -1 };
-  const BW = (CL.btnR + .021) * CLIP_S;                // 누르개가 단추에 걸치는 범위 (이보다 멀면 옆으로 헛누름)
-  if (ad <= S.win) { res.kind = P ? 'win' : 'empty'; press.deep = PUSH; press.C = C; sfx.clack(); }
-  else if (ad <= S.win + NEAR) { res.kind = P ? 'near' : 'empty'; press.deep = PUSH * .4; press.C = C; sfx.tick(); }  // 단추 가장자리: 덜 눌림
-  else { res.kind = 'miss'; press.deep = ad < BW ? 0 : PUSH + .015; sfx.miss(); }
+  const res = press.res, { C, P, d } = res;
+  press.C = res.open ? C : null;
+  if (res.kind === 'win' || (res.kind === 'empty' && res.deep === PUSH)) sfx.clack(); else if (res.open) sfx.tick(); else sfx.miss();
   C.openT = 0;
   if (res.kind === 'win') { C.openT = .5; C.openGoal = 1; drop(P); onWin(P); }
   else if (res.kind === 'near' && P) { const kick = Math.sign(d || 1) * .0016; P.q.x -= Math.cos(C.a + ringAngle + Math.PI / 2) * kick; P.q.z -= Math.sin(C.a + ringAngle + Math.PI / 2) * kick; }
@@ -596,7 +603,7 @@ const game = { phase: 'idle', time: 0, sec: -1, endAt: -1e9, last: null, misses:
 let pendingWin = null;
 function setGuide(t) { $('guide').textContent = t; }
 const modalOpen = () => modal.classList.contains('show');
-const canCoin = () => (game.phase === 'idle' || (game.phase === 'after' && !pendingWin)) && !modalOpen() && !pendingWin;
+const canCoin = () => (game.phase === 'idle' || (game.phase === 'after' && !pendingWin)) && !modalOpen() && !pendingWin && press.t < 0;
 function setButtons() {
   const c = canCoin();
   $('coinBtn').disabled = !c; $('coinBtn').classList.toggle('hot', c && coins > 0);
@@ -607,7 +614,7 @@ function insertCoin() {
   if (coins <= 0) { toast('코인이 없어요. ' + fmt(coinAt + COIN_MS - Date.now()) + ' 뒤에 ' + COIN_REFILL + '개 채워져요'); return false; }
   audio(); coins--; if (coins === COIN_MAX - 1) coinAt = Date.now(); saveCoins(); updateHud(); sfx.coin(); vib(15);
   game.phase = 'ready'; game.time = ROUND_T; game.sec = -1;
-  setGuide('갖고 싶은 인형이 오면 딸깍!'); setButtons(); return true;
+  setGuide('누르개가 천천히 내려와요 · 조금 미리 딸깍!'); setButtons(); return true;
 }
 function pressNow() {
   if (game.phase !== 'ready') return false;
@@ -629,7 +636,7 @@ function afterPress(res) {
 function onWin(P) {
   const S = SIZES[P.si]; pendingWin = { lv: P.lv, si: P.si };
   sfx.win(); vib(60); fx.win = 3; saveRing();
-  if (!QS.has('nopop')) setTimeout(showWin, AUTO ? 50 : 1300);
+  if (!QS.has('nopop')) setTimeout(showWin, AUTO ? 50 : 1900);
 }
 function tidy() {                                     // 남은 인형이 적으면 직원이 빈 집게를 채움 (보이게, 알림)
   const left = clips.filter(C => C.P).length;
@@ -637,14 +644,14 @@ function tidy() {                                     // 남은 인형이 적으
 }
 const PERIOD = Math.PI * 2 / Math.abs(OMEGA);
 function stepGame(dt) {
-  if (game.aim && game.phase === 'ready') { const t = timeToPress(game.aim.i, game.aim.d); if (t <= FIX / 2 || t >= PERIOD - FIX / 2) { game.aim = null; pressNow(); } }
-  ringAngle += OMEGA * dt;
+  if (game.aim && game.phase === 'ready') { const t = timeToPress(game.aim.i, game.aim.d); if ((t <= FIX / 2 || t >= PERIOD - FIX / 2) && pressNow()) game.aim = null; }
   if (game.phase === 'ready') {
     game.time -= dt;
     const sec = Math.max(0, Math.ceil(game.time));
-    if (sec !== game.sec) { game.sec = sec; if (sec <= 3 && sec > 0) tone(880, .08, { type: 'square', vol: .04 }); setGuide(`갖고 싶은 인형이 오면 딸깍!  ⏱ ${sec}`); }
+    if (sec !== game.sec) { game.sec = sec; if (sec <= 3 && sec > 0) tone(880, .08, { type: 'square', vol: .04 }); setGuide(`조금 미리 눌러요 · 누르개가 천천히 내려와요  ⏱ ${sec}`); }
     if (game.time <= 0) pressNow();
   }
+  ringAngle += OMEGA * dt;
   ring.rotation.y = -ringAngle;
   stepPress(dt); stepClips(dt); stepHanging(dt); stepFalling(dt);
 }
@@ -672,7 +679,7 @@ function showWin() {
   $('okBtn').onclick = finishWin;
 }
 function finishWin() {
-  closeModal(); pendingWin = null; game.phase = 'idle'; tidy();
+  zoom.goal = 0; closeModal(); pendingWin = null; game.phase = 'idle'; tidy();
   setGuide(coins > 0 ? '코인을 넣고 또 해 봐요' : '코인이 다 떨어졌어요'); setButtons();
 }
 $('bookBtn').onclick = async () => {
@@ -731,6 +738,8 @@ function camDist(k) {
   return full + (play - full) * k;
 }
 const orbit = { yaw: 0, pitch: 0, zoom: 1 }, _sph = new THREE.Spherical();
+// 맞았을 때 확대: 앞쪽 집게·누르개·매달린 인형이 꽉 차게, 인형이 떨어지면 조금 따라 내려감
+const zoom = { k: 0, goal: 0, y: 0 }, _zl = new THREE.Vector3(), _zp = new THREE.Vector3(), _cp = new THREE.Vector3();
 {
   const pts = new Map(); let pinch0 = 0, zoom0 = 1;
   cv.addEventListener('pointerdown', e => {
@@ -765,7 +774,15 @@ function updateCamera(dt = 0) {
   _sph.setFromVector3(camera.position.clone().sub(look));
   _sph.theta += orbit.yaw; _sph.phi = Math.min(1.45, Math.max(.2, _sph.phi - orbit.pitch)); _sph.radius *= orbit.zoom;
   camera.position.setFromSpherical(_sph).add(look);
-  camera.lookAt(look);
+  if (dt) zoom.k += (zoom.goal - zoom.k) * Math.min(1, dt * 2.6);
+  if (zoom.k > .001) {
+    const F = falling[falling.length - 1], fy = F && zoom.goal ? Math.max(DECK_Y + .22, Math.min(0, F.b.position.y + .08)) : 0;
+    zoom.y += ((F && zoom.goal ? fy : 0) - zoom.y) * Math.min(1, (dt || 1) * 3);
+    const e = zoom.k * zoom.k * (3 - 2 * zoom.k), zx = Math.cos(PRESS_A) * RC, zz = Math.sin(PRESS_A) * RC;
+    _zl.set(zx, RING_Y - .07 + zoom.y * .8, zz + .03);
+    _zp.set(zx + .14, RING_Y + .07 + zoom.y * .5, zz + .72);
+    camera.position.lerp(_zp, e); _cp.copy(look).lerp(_zl, e); camera.lookAt(_cp);
+  } else camera.lookAt(look);
 }
 
 // ================= 그래픽 품질 =================
@@ -776,7 +793,7 @@ function applyQuality() {
   renderer.setPixelRatio(Math.min(hq && !TOUCH ? 2 : 1.5, DPR));
   const ms = hq ? 1024 : 512;
   if (inner.shadow.mapSize.x !== ms) { inner.shadow.mapSize.set(ms, ms); if (inner.shadow.map) { inner.shadow.map.dispose(); inner.shadow.map = null; } }
-  if (hq && !post) post = makeComposer(renderer, scene, camera);
+  if (hq && !post) { post = makeComposer(renderer, scene, camera); post.bloom.strength = .22; post.bloom.threshold = 1.15; }
   resize();
 }
 function render() { if (hq && post) post.composer.render(); else renderer.render(scene, camera); }
@@ -797,7 +814,7 @@ function animateFx(dt) {
     fx.bstep = bstep;
     for (let i = 0; i < fx.bulbPos.length; i++) {
       const on = party ? (i + bstep) % 2 === 0 : (i + bstep) % 3 === 0;
-      fx.bulbs.setColorAt(i, on ? _c.setHex(party ? 0xfff0c0 : 0xffd9a0).multiplyScalar(5) : _c.setHex(0xffa850).multiplyScalar(.3));
+      fx.bulbs.setColorAt(i, on ? _c.setHex(party ? 0xfff0c0 : 0xffd9a0).multiplyScalar(2.6) : _c.setHex(0xffa850).multiplyScalar(.3));
     }
     fx.bulbs.instanceColor.needsUpdate = true;
   }
@@ -839,7 +856,7 @@ dinoReady.then(() => { for (const C of clips) if (C.P && C.P.mesh) { jawPoint(C,
 updateCamera(); render();
 // 시험용: 지금부터 집게 i 가 누르개 아래 '어긋남 d(m)' 자리에 올 때 닿도록 누르기까지 남은 시간(초)
 const timeToPress = (i, d = 0) => { const C = clips[i]; let t = (wrap(C.a + ringAngle - PRESS_A) - d / RP) / -OMEGA - PRESS.down; t %= PERIOD; if (t < 0) t += PERIOD; return t; };
-window.__clip = { finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
+window.__clip = { zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
 raf(loop);
 </script>
 </body>
