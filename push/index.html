@@ -144,8 +144,8 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 // 유리 선반 5층에 앞·옆이 투명한 창 포장 상품(미니카·로봇·공룡 키링)이 층마다 4~5개. 앞 왼쪽의 밀대(받침대 위 둥근 막대)가
 // ⬆ 버튼으로 올라가고 ➡ 버튼으로 오른쪽으로 감. ➡에서 손을 떼면 막대가 안쪽으로 나가 상품을 뒤로 밀어 떨어뜨림.
 // 물리 값은 push/specs.js (node 실험 _test/push_sim2.mjs 와 같은 값). 막대는 모터 힘에 한계가 있어 무거운 상품은 천천히 밀림.
-//  실험(2026-12): 막대 끝 표면이 선반 뒤 끝 4cm 앞(z=-.06)까지. 무게중심 ±2cm 안을 밀어야 하고(비껴 밀면 옆으로 돌아 걸림),
-//  상품이 포장 안 뒤쪽에 앉아 있을수록 잘 떨어짐(옆에서 돌려 보면 보임). 꼼꼼히 조준 54~60%, 대충 15~39%.
+//  막대 끝은 선반 뒤 끝까지 감(사용자 요청). 무게중심 ±2.5cm 안을 알맞은 높이로 밀면 떨어지고, 비껴 밀면 옆으로 돌아 걸리고,
+//  키 큰 상품을 너무 높이 밀면 선반 위에 눕음. 걸리거나 누운 상품은 그대로 둠 → 다음 판에 다시 밀 수 있음 (몰래 되돌리지 않음).
 const ROD = { ...ROD0, end: tune('end', ROD0.end), v: tune('v', ROD0.v), F: tune('F', ROD0.F), M: tune('M', ROD0.M) };
 const SHELF_KIND = ['car', 'robot', 'keyring', 'car', 'robot'];                // 층별 상품 (아래층부터): 무거운 미니카는 아래
 const colsOf = s => PACKS[SHELF_KIND[s]].pitch > .15 ? 4 : 5;
@@ -613,15 +613,20 @@ function restock(all) {
   }
   return n;
 }
-// 밀려서 걸리거나 눕거나 돌아간 상품은 직원이 제자리에 다시 세움 (막대가 거기까지는 못 가니까)
-function tidy() {
-  let n = 0; const up = new CANNON.Vec3(), Y = new CANNON.Vec3(0, 1, 0);
-  for (const B of [...boxes]) {
-    if (B.won) continue;
-    B.body.quaternion.vmult(Y, up);
-    const p = B.body.position, h = B.home;
-    if (Math.hypot(p.x - h.x, p.z - h.z) > .02 || Math.abs(p.y - h.y) > .02 || up.y < .97) { removeBox(B); makePack(B.shelf, B.slot, { prize: B.prize }); n++; }   // 같은 상품, 포장 안 자리는 새로 (안 떨어지는 것만 선반에 쌓이지 않게)
+// 밀려서 걸리거나 눕거나 돌아간 상품은 그 자리에 그대로 둠 (다음 판에 다시 밀 수 있게).
+// 막대가 아예 닿을 수 없는 곳에 낀 상품만 직원이 같은 자리(같은 포장)로 되돌림 — 그때는 알려 줌
+const _cn = new CANNON.Vec3(), _cw = new CANNON.Vec3();
+function reachable(B) {
+  const P = PACKS[B.kind], c = B.com, b = B.body; let zMax = -9, xMin = 9, xMax = -9, yMin = 9, yMax = -9;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    _cn.set(sx * P.w / 2 - c.x, sy * P.h / 2 - c.y, sz * P.d / 2 - c.z); b.quaternion.vmult(_cn, _cw); _cw.vadd(b.position, _cw);
+    zMax = Math.max(zMax, _cw.z); xMin = Math.min(xMin, _cw.x); xMax = Math.max(xMax, _cw.x); yMin = Math.min(yMin, _cw.y); yMax = Math.max(yMax, _cw.y);
   }
+  return zMax > ROD.end + .004 && xMax > X0 + .005 && xMin < X1 - .005 && yMax > Y0 - ROD.r && yMin < Y1 + ROD.r;
+}
+function tidy() {
+  let n = 0;
+  for (const B of [...boxes]) if (!B.won && !reachable(B)) { removeBox(B); makePack(B.shelf, B.slot, { prize: B.prize, sx: B.sx, sz: B.sz }); n++; }
   return n;
 }
 const onShelf = () => boxes.filter(B => !B.won).length;
@@ -760,13 +765,13 @@ const pendingWins = [];
 function endRound() {
   game.state = 'idle'; humOff();
   if (pendingWins.length) { setGuide('🎉 떨어졌다!'); setTimeout(showWins, AUTO ? 100 : 500); }
-  else { sfx.miss(); setGuide(coins > 0 ? '아깝다! 코인을 넣고 다시 해요' : '코인이 다 떨어졌어요'); setTimeout(afterRound, AUTO ? 200 : 1500); }   // 걸린 모습을 잠깐 보여 주고 정리
+  else { sfx.miss(); setGuide(coins > 0 ? '아깝다! 코인을 넣고 다시 해요' : '코인이 다 떨어졌어요'); setTimeout(afterRound, AUTO ? 200 : 1500); }
   setButtons();
 }
 function afterRound() {
   if (game.state !== 'idle' || modal.classList.contains('show')) return;   // 벌써 다음 판이면 정리는 다음에
   const a = tidy(), b = onShelf() < 17 ? restock(false) : 0;
-  if (a || b) toast(a && b ? `상품을 다시 세우고 ${b}개를 새로 채웠어요` : a ? `밀린 상품 ${a}개를 제자리에 다시 놨어요` : `상품 ${b}개를 새로 채웠어요`);
+  if (a || b) toast(a && b ? `막대가 닿지 않는 상품 ${a}개를 앞으로 옮기고 ${b}개를 새로 채웠어요` : a ? `막대가 닿지 않는 상품 ${a}개를 앞으로 옮겼어요` : `상품 ${b}개를 새로 채웠어요`);
   setButtons();
 }
 
