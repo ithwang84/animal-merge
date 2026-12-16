@@ -135,6 +135,7 @@ import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } fro
 import { fixWorld, setInertia } from './phys.js';
 import { SHELF, ROD as ROD0, PACKS, MU, packCOM, packParts, rodMotor } from './specs.js';
 import { DINOS, dinoIcon, prepareDinos, dinoGeo, dinoMaterial } from '../claw/dinos.js';
+import { createMusic } from '../claw/music.js';
 const AUTO = location.search.includes('auto'), QS = new URLSearchParams(location.search);   // ?auto = 자동 테스트
 const tune = (k, d) => AUTO && QS.has(k) ? +QS.get(k) : d;                                    // 시험 때만 주소로 값 바꿔 보기
 const $ = id => document.getElementById(id);
@@ -763,7 +764,7 @@ const onShelf = () => boxes.filter(B => !B.won).length;
 
 // ================= 소리 =================
 let ac = null;
-const SET = Object.assign({ sfx: true, vib: true, gfx: 'auto' }, JSON.parse(localStorage.getItem('push1_settings') || '{}'));
+const SET = Object.assign({ sfx: true, vib: true, bgm: true, gfx: 'auto' }, JSON.parse(localStorage.getItem('push1_settings') || '{}'));
 function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
 function tone(f, dur, o = {}) {
   if (!SET.sfx || !audio()) return;
@@ -786,6 +787,10 @@ const sfx = {
   open() { tone(700, .1, { type: 'square', vol: .05 }); tone(1100, .25, { type: 'triangle', vol: .1, delay: .08 }); },
   miss() { tone(330, .25, { type: 'triangle', vol: .08, slide: .7 }); tone(262, .35, { type: 'triangle', vol: .08, delay: .2, slide: .7 }); },
 };
+// 배경음악 (claw/music.js): 기다릴 땐 신나게, 판 하는 동안 긴장되게(5초 남으면 빨라짐), 막대가 밀 때 두구두구
+const music = createMusic(() => SET.bgm && !AUTO && ac && ac.state === 'running' ? ac : null, 'push');
+for (const ev of ['pointerdown', 'pointerup', 'keydown']) addEventListener(ev, () => { lastInput = performance.now(); if (SET.sfx || SET.bgm) audio(); }, true);   // 소리는 처음 만지면 켜짐 (브라우저 규칙)
+let lastInput = performance.now();
 
 // ================= 코인 =================
 const COIN_MAX = 30, COIN_REFILL = 5, COIN_MS = 5 * 60 * 1000;
@@ -815,14 +820,18 @@ setInterval(() => { refillCoins(); updateHud(); }, 1000);
 const game = { state: 'idle', t: 0, time: 0, x: X0, y: Y0, z: ROD.z0, vz: 0, fz: 0, slow: 0, holdUp: false, holdR: false, upUsed: false, blocked: false, force: 0, round: 0, wins: [] };
 function setGuide(t) { $('guide').textContent = t; }
 function setButtons() {
-  const s = game.state, can = s === 'idle' && !modal.classList.contains('show');
+  const s = game.state, can = (s === 'idle' || canSkip()) && !modal.classList.contains('show');
   $('coinBtn').disabled = !can; $('coinBtn').classList.toggle('hot', can && coins > 0);
   $('upBtn').disabled = s !== 'up'; $('upBtn').classList.toggle('hot', s === 'up' && !game.holdUp);
   $('rightBtn').disabled = !(s === 'up' || s === 'right'); $('rightBtn').classList.toggle('hot', s === 'right' && !game.holdR);
 }
+const canSkip = () => game.state === 'home' && !pendingWins.length;   // 아무것도 안 떨어졌으면 막대가 돌아가는 걸 기다리지 않아도 됨
 function insertCoin() {
-  if (game.state !== 'idle' || modal.classList.contains('show')) return false;
+  if ((game.state !== 'idle' && !canSkip()) || modal.classList.contains('show')) return false;
   if (coins <= 0) { toast('코인이 없어요. ' + fmt(coinAt + COIN_MS - Date.now()) + ' 뒤에 ' + COIN_REFILL + '개 채워져요'); return false; }
+  if (game.state === 'home') {                       // 막대를 바로 제자리로 (선반 앞이라 아무것도 안 건드림)
+    humOff(); game.x = X0; game.y = Y0; game.z = ROD.z0; rod.position.set(X0, Y0, ROD.z0); rod.velocity.set(0, 0, 0); game.endAt = performance.now(); game.state = 'idle';
+  }
   audio(); coins--; if (coins === COIN_MAX - 1) coinAt = Date.now(); saveCoins(); updateHud(); sfx.coin(); vib(15);
   game.round++; game.state = 'up'; game.time = ROUND_T; game.upUsed = false; game.wins = [];
   setGuide('⬆ 를 누르고 있으면 올라가요 (한 번만!)'); setButtons(); return true;
@@ -873,7 +882,8 @@ function stepGame(dt) {
       break;
     }
     case 'hold': if ((game.t += dt) > .35) game.state = 'retract'; break;
-    case 'retract': game.z = Math.min(ROD.z0, game.z + ROD.back * dt); if (game.z >= ROD.z0) { game.state = 'home'; game.t = 0; } break;
+    case 'retract': game.z = Math.min(ROD.z0, game.z + ROD.back * dt);
+      if (game.z >= ROD.z0) { game.state = 'home'; game.t = 0; if (!pendingWins.length) setGuide('아깝다! 코인 넣으면 바로 다시'); setButtons(); } break;
     case 'home': {
       game.t += dt;
       if (game.t > .3) { game.x = Math.max(X0, game.x - .35 * dt); game.y = Math.max(Y0, game.y - .35 * dt); humOn(60); }
@@ -893,9 +903,10 @@ function checkFallen() {
 }
 const pendingWins = [];
 function endRound() {
+  game.endAt = performance.now();
   game.state = 'idle'; humOff();
   if (pendingWins.length) { setGuide('🎉 떨어졌다!'); setTimeout(showWins, AUTO ? 100 : 500); }
-  else { sfx.miss(); setGuide(coins > 0 ? '아깝다! 코인을 넣고 다시 해요' : '코인이 다 떨어졌어요'); setTimeout(afterRound, AUTO ? 200 : 1500); }
+  else { sfx.miss(); setGuide(coins > 0 ? '다시 도전!' : '코인이 다 떨어졌어요'); setTimeout(afterRound, AUTO ? 200 : 1500); }
   setButtons();
 }
 function afterRound() {
@@ -968,7 +979,7 @@ $('bookBtn').onclick = async () => {
 $('setBtn').onclick = () => {
   const row = (k, l) => `<div class="row"><button id="opt_${k}" style="background:${SET[k] ? 'linear-gradient(#2fbf71,#1c8a4f)' : 'linear-gradient(#4a4458,#2a2533)'}">${l}: ${SET[k] ? '켜짐' : '꺼짐'}</button></div>`;
   const GFX = { auto: '자동', high: '고화질', low: '저화질' };
-  openModal(`<h3>설정</h3>${row('sfx', '🔊 효과음')}${row('vib', '📳 진동')}
+  openModal(`<h3>설정</h3>${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
     <div class="row"><button id="opt_gfx">🎨 그래픽: ${GFX[SET.gfx]}${SET.gfx === 'auto' ? (hq ? ' (지금 고화질)' : ' (지금 저화질)') : ''}</button></div>
     <div class="row"><button id="fillCoin">🧪 코인 가득 채우기 (테스트용)</button></div>
     <div class="row"><button class="primary" id="closeBtn">닫기</button></div>`);
@@ -977,7 +988,7 @@ $('setBtn').onclick = () => {
     if (SET.gfx === 'auto') { autoLow = false; localStorage.removeItem('push1_autolow'); perf = []; perfFrom = performance.now() + 1500; }
     localStorage.setItem('push1_settings', JSON.stringify(SET)); applyQuality(); $('setBtn').onclick();
   };
-  for (const k of ['sfx', 'vib']) $('opt_' + k).onclick = () => { SET[k] = !SET[k]; localStorage.setItem('push1_settings', JSON.stringify(SET)); $('setBtn').onclick(); };
+  for (const k of ['sfx', 'bgm', 'vib']) $('opt_' + k).onclick = () => { SET[k] = !SET[k]; localStorage.setItem('push1_settings', JSON.stringify(SET)); if (SET[k]) audio(); $('setBtn').onclick(); };
   $('fillCoin').onclick = () => { coins = COIN_MAX; coinAt = Date.now(); saveCoins(); updateHud(); toast('코인을 ' + COIN_MAX + '개로 채웠어요'); };
   $('closeBtn').onclick = closeModal;
 };
@@ -1114,11 +1125,11 @@ function tick(h) {
 }
 
 // ================= 그래픽 품질 =================
-const FORCE_HQ = location.search.includes('hq');
+const FORCE_HQ = location.search.includes('hq'), TOUCH = matchMedia('(pointer: coarse)').matches;
 let hq = false, post = null, autoLow = localStorage.getItem('push1_autolow') === '1', perf = [], perfFrom = performance.now() + 2500;
 function applyQuality() {
   hq = FORCE_HQ || (!AUTO && (SET.gfx === 'high' || (SET.gfx === 'auto' && !autoLow)));
-  renderer.setPixelRatio(Math.min(hq ? 2 : 1.5, DPR));
+  renderer.setPixelRatio(Math.min(hq && !TOUCH ? 2 : 1.5, DPR));   // 폰은 1.5배면 충분히 선명 (2배는 그릴 점이 1.8배 → 금방 뜨거워짐)
   const ms = hq ? 1024 : 512;
   if (inner.shadow.mapSize.x !== ms) { inner.shadow.mapSize.set(ms, ms); if (inner.shadow.map) { inner.shadow.map.dispose(); inner.shadow.map = null; } }
   if (hq && !post) post = makeComposer(renderer, scene, camera);
@@ -1164,7 +1175,7 @@ function animateFx(dt) {
 }
 
 // ================= 루프 =================
-let frameN = 0;
+let frameN = 0, lastDraw = 0;
 const TICK = +(QS.get('tick') || 16);
 const raf = AUTO ? (f => setTimeout(() => f(performance.now()), TICK)) : requestAnimationFrame.bind(window);
 let last = performance.now(), acc = 0;
@@ -1179,7 +1190,12 @@ function loop(now) {
     updateMech();
     if (game.state === 'up' || game.state === 'right') setGuide(`${game.state === 'up' ? '⬆ 누르는 동안 위로 (한 번만!)' : '➡ 누르고 있다가 떼면 콕!'}  ⏱ ${Math.max(0, Math.ceil(game.time))}`);
     updateCamera(dt); animateFx(dt); watchPerf(dt);
-    if (!AUTO || (++frameN % 8 === 0 && !QS.has('nr'))) render();
+    const st = game.state, play = st === 'up' || st === 'right';
+    music.update(fx.win > 0 || st === 'home' ? 'off' : play ? 'tense' : st !== 'idle' ? 'roll' : now - (game.endAt || -1e9) < 2500 ? 'off' : 'fun', play && game.time <= 5);
+    // 발열 줄이기: 기다리는 중 4초 넘게 안 만지면 30번/초, 30초 넘으면 15번/초만 그림 (판 하는 중·만지는 중·카메라가 움직이는 중은 60번)
+    const calm = !AUTO && st === 'idle' && fx.win <= 0 && !modal.classList.contains('show') && Math.abs(view.goal - view.t) < .01 ? now - lastInput : 0;
+    const gap = calm > 30000 ? 62 : calm > 4000 ? 30 : 0;
+    if (AUTO ? (++frameN % 8 === 0 && !QS.has('nr')) : now - lastDraw >= gap) { render(); lastDraw = now; }
   }
   raf(loop);
 }
@@ -1190,7 +1206,7 @@ restock(true);
 for (let i = 0; i < 90; i++) world.step(FIX);     // 상자 자리 잡기
 for (const B of boxes) syncBox(B);
 updateMech(); updateCamera(); render();
-window.__push = { itemModel, game, boxes, world, rod, insertCoin, pressUp, pressRight, SHELF, PACKS, SHELF_KIND, ROD, X0, Y0, X1, Y1, slotX, colsOf, book, pendingWins, restock, tidy, makePack, removeBox, itemIcon, orbit, view, camera, renderer, render, updateCamera, MOVE_UP, MOVE_R, showWins };
+window.__push = { music, itemModel, game, boxes, world, rod, insertCoin, pressUp, pressRight, SHELF, PACKS, SHELF_KIND, ROD, X0, Y0, X1, Y1, slotX, colsOf, book, pendingWins, restock, tidy, makePack, removeBox, itemIcon, orbit, view, camera, renderer, render, updateCamera, MOVE_UP, MOVE_R, showWins };
 raf(loop);
 </script>
 </body>

@@ -112,6 +112,24 @@
   .paper .row { display: flex; gap: 8px; width: 100%; }
   .paper .row button { flex: 1; }
   .prize-img { animation: bob 1.4s ease-in-out infinite; filter: drop-shadow(0 0 14px rgba(255,224,102,.55)); }
+  .roar-box { position: relative; width: 170px; height: 150px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .roar-box .prize-img { animation: roar 1.5s cubic-bezier(.3,.7,.4,1) both, bob 1.4s 1.5s ease-in-out infinite; transform-origin: 50% 85%; }
+  .roar-box.again .prize-img { animation: roar 1.5s cubic-bezier(.3,.7,.4,1) both; }
+  @keyframes roar {
+    0% { transform: scale(.3); opacity: 0; } 14% { transform: scale(1); opacity: 1; }
+    26% { transform: translateY(6px) rotate(10deg) scale(.94, .9); }                 /* 숨 들이쉬며 웅크림 */
+    36% { transform: translateY(-6px) rotate(-8deg) scale(1.22); }                    /* 크아앙! */
+    40%, 48%, 56%, 64% { transform: translate(-3px, -6px) rotate(-9deg) scale(1.2); }
+    44%, 52%, 60%, 68% { transform: translate(3px, -5px) rotate(-6deg) scale(1.2); }
+    82% { transform: rotate(2deg) scale(1.02); } 100% { transform: none; } }
+  .roar-box b { position: absolute; right: -14px; top: -4px; font: 400 26px var(--sign); color: #fff; white-space: nowrap; opacity: 0; pointer-events: none;
+                text-shadow: 0 0 6px #ff3d9a, 0 0 14px #ff3d9a, 0 2px 0 #8a0844; animation: roarTxt 1.5s both; }
+  @keyframes roarTxt { 0%, 30% { opacity: 0; transform: scale(.2) rotate(-10deg); } 40% { opacity: 1; transform: scale(1.25) rotate(8deg); }
+    46%, 58% { transform: scale(1.1) rotate(4deg) translateX(-2px); } 52%, 64% { transform: scale(1.12) rotate(10deg) translateX(2px); } 80% { opacity: 1; } 100% { opacity: 0; transform: scale(1) translateY(-10px); } }
+  .roar-box i { position: absolute; left: 50%; top: 45%; width: 60px; height: 60px; margin: -30px; border-radius: 50%; border: 3px solid rgba(255,224,102,.9);
+                opacity: 0; pointer-events: none; animation: ring 1.5s ease-out both; }
+  .roar-box i + i { animation-delay: .12s; border-color: rgba(255,61,154,.8); }
+  @keyframes ring { 0%, 34% { opacity: 0; transform: scale(.4); } 38% { opacity: 1; } 100% { opacity: 0; transform: scale(3.4); } }
   @keyframes bob { 50% { transform: translateY(-8px) rotate(-4deg); } }
   .book { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; }
   .book div { background: #2a2237; border-radius: 10px; padding: 4px 2px; font-size: 13px; border: 1px solid rgba(255,255,255,.07); }
@@ -160,6 +178,7 @@ import * as CANNON from 'cannon-es';
 import { DINOS, dinoGeo, dinoMaterial, dinoIcon, prepareDinos, DINO_SCALE } from './dinos.js';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from './arcade.js';
 import { STRAP_TYPES, makeStrap, addSewnLabel } from './tags.js';
+import { createMusic } from './music.js';
 const AUTO = location.search.includes('auto'), QS = new URLSearchParams(location.search);   // ?auto = 자동 테스트
 const tune = (k, d) => AUTO && QS.has(k) ? +QS.get(k) : d;                                    // 시험 때만 주소로 값 바꿔 보기
 const $ = id => document.getElementById(id);
@@ -935,7 +954,7 @@ const tangled = new Map();
 
 // ================= 소리 =================
 let ac = null;
-const SET = Object.assign({ sfx: true, vib: true, gfx: 'auto' }, JSON.parse(localStorage.getItem('claw1_settings') || '{}'));
+const SET = Object.assign({ sfx: true, vib: true, bgm: true, gfx: 'auto' }, JSON.parse(localStorage.getItem('claw1_settings') || '{}'));
 function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
 function tone(f, dur, o = {}) {
   if (!SET.sfx || !audio()) return;
@@ -955,7 +974,28 @@ const sfx = {
   grab() { tone(180, .12, { type: 'square', vol: .08 }); },
   win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, { type: 'triangle', vol: .12, delay: i * .1 })); },
   miss() { tone(330, .25, { type: 'triangle', vol: .08, slide: .7 }); tone(262, .35, { type: 'triangle', vol: .08, delay: .2, slide: .7 }); },
+  roar() {                                         // 뽑힌 공룡의 '크아앙!' (거친 소리가 높아졌다 낮아짐 + 떨림 + 숨소리)
+    if (!SET.sfx || !audio()) return;
+    const t = ac.currentTime + .02, sh = ac.createWaveShaper(), f = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+    const curve = new Float32Array(256); for (let i = 0; i < 256; i++) { const x = i / 128 - 1; curve[i] = Math.tanh(x * 6); } sh.curve = curve;
+    f.type = 'lowpass'; f.frequency.setValueAtTime(900, t); f.frequency.linearRampToValueAtTime(2600, t + .2); f.frequency.exponentialRampToValueAtTime(500, t + 1);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.13, t + .06); g.gain.setValueAtTime(.12, t + .5); g.gain.exponentialRampToValueAtTime(.001, t + 1.05);
+    lfo.frequency.value = 26; lg.gain.value = 22; lfo.connect(lg);
+    for (const [ty, k] of [['sawtooth', 1], ['square', 1.012]]) {
+      const o = ac.createOscillator(); o.type = ty;
+      o.frequency.setValueAtTime(220 * k, t); o.frequency.linearRampToValueAtTime(390 * k, t + .18); o.frequency.exponentialRampToValueAtTime(150 * k, t + 1);
+      lg.connect(o.frequency); o.connect(sh); o.start(t); o.stop(t + 1.1);
+    }
+    sh.connect(f).connect(g).connect(ac.destination); lfo.start(t); lfo.stop(t + 1.1);
+    const nb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const ns = ac.createBufferSource(), nf = ac.createBiquadFilter(), ng = ac.createGain(); ns.buffer = nb; nf.type = 'bandpass'; nf.frequency.value = 1300;
+    ng.gain.setValueAtTime(0, t); ng.gain.linearRampToValueAtTime(.07, t + .08); ng.gain.exponentialRampToValueAtTime(.001, t + 1); ns.connect(nf).connect(ng).connect(ac.destination); ns.start(t); ns.stop(t + 1.05);
+  },
 };
+// 배경음악 (claw/music.js): 기다릴 땐 신나게, 판 하는 동안 긴장되게, 내려가서 잡고 나르는 동안 두구두구
+const music = createMusic(() => SET.bgm && !AUTO && ac && ac.state === 'running' ? ac : null, 'claw');
+for (const ev of ['pointerdown', 'pointerup', 'keydown']) addEventListener(ev, () => { lastInput = performance.now(); if (SET.sfx || SET.bgm) audio(); }, true);   // 소리는 처음 만지면 켜짐 (브라우저 규칙)
+let lastInput = performance.now();
 
 // ================= 코인 =================
 const COIN_MAX = 30, COIN_REFILL = 5, COIN_MS = 5 * 60 * 1000;
@@ -984,17 +1024,20 @@ let lastSec = -1;
 function setGuide(t) { guide.textContent = t; }
 function setButtons() {
   const st = claw.state;
-  coinBtn.disabled = st !== 'idle';             // 코인은 기다릴 때만, 내리기는 움직이는 동안만
-  coinBtn.classList.toggle('hot', st === 'idle');
+  const canCoin = st === 'idle' || (st === 'return' && claw.empty);   // 코인은 기다릴 때 + 빈손으로 돌아갈 때(바로 다시 하기), 내리기는 움직이는 동안만
+  coinBtn.disabled = !canCoin;
+  coinBtn.classList.toggle('hot', canCoin);
   dropBtn.disabled = !(st === 'move' || st === 'lower');   // 내려가는 중에 한 번 더 = 그 자리에서 잡기
   dropBtn.classList.toggle('hot', st === 'move' || st === 'lower');
   dropBtn.textContent = st === 'lower' ? '잡기!' : '내리기';
   stickEl.classList.toggle('off', st !== 'move');
 }
 function insertCoin() {
-  if (claw.state !== 'idle' || modal.classList.contains('show')) return;
+  const skip = claw.state === 'return' && claw.empty;   // 빈손으로 돌아가는 중 → 기다리지 않고 그 자리에서 다음 판
+  if ((claw.state !== 'idle' && !skip) || modal.classList.contains('show')) return;
   refillCoins();
   if (coins <= 0) { toast('코인이 없어요 · ' + fmt(coinAt + COIN_MS - Date.now()) + ' 뒤 +' + COIN_REFILL); return; }
+  if (skip) endPlay(false);
   if (coins >= COIN_MAX) coinAt = Date.now();
   coins--; saveCoins(); updateHud(); sfx.coin(); vib(15); audio();
   claw.state = 'move'; claw.time = MOVE_TIME; lastSec = -1; setButtons();
@@ -1121,6 +1164,15 @@ function landed() {
   return null;
 }
 // 지금 집게에 매달려 올라온 물건 (안내 문구용)
+// 한 판 끝 (say = 놓쳤을 때 아쉬운 소리·안내)
+function endPlay(say) {
+  claw.state = 'idle'; claw.open = .15; claw.empty = false; playEnd = performance.now(); releaseHook();
+  for (const P of plushes) { const b = P.body;            // 거의 멈춘 채 꿈틀대는 인형은 재움 (구르거나 떨어지는 중인 건 그대로)
+    if (!P.gone && b.sleepState !== 2 && b.velocity.lengthSquared() < .01 && b.angularVelocity.lengthSquared() < .25) b.sleep(); }
+  if (say && !pendingWin) { sfx.miss(); setGuide('다시 도전!'); }
+  if (plushes.length < STOCK_MIN) stock(4, true);
+  setButtons();
+}
 function carried() {
   return plushes.find(P => { const p = P.body.position; return p.y > .9 && p.y < claw.y && Math.hypot(p.x - claw.x, p.z - claw.z) < .35; });
 }
@@ -1160,12 +1212,13 @@ function stepClaw(dt) {
       claw.phaseT += dt;
       claw.vy = Math.min(.45, (claw.vy || 0) + LIFT_ACC * dt);        // 줄을 서서히 감기 시작 (갑자기 홱 당기면 쥔 인형이 털려 나감)
       claw.y = Math.min(CLAW_TOP, claw.y + claw.vy * dt);
-      if (claw.y >= CLAW_TOP) { claw.state = 'return'; setGuide(carried() ? '배출구로 가져가요…' : '아까워요…'); }
+      if (claw.y >= CLAW_TOP) { claw.empty = !carried(); claw.state = 'return'; setGuide(claw.empty ? '아깝다! 코인 넣으면 바로 다시' : '배출구로 가져가요…'); setButtons(); }
       break;
     case 'return': {
       const dx = HOME.x - claw.cx, dz = HOME.z - claw.cz, d = Math.hypot(dx, dz);
-      if (d < .01 && Math.hypot(claw.vx, claw.vz) < .05) { claw.state = 'drop'; claw.phaseT = 0; releaseHook(); }
-      else { const v = Math.min(.45, d * 1.5) / Math.max(d, 1e-6); tvx = dx * v; tvz = dz * v; }
+      if (claw.empty && carried()) { claw.empty = false; setGuide('배출구로 가져가요…'); setButtons(); }   // 늦게 걸려 올라온 게 있으면 원래대로 나름
+      if (d < .01 && Math.hypot(claw.vx, claw.vz) < .05) { if (claw.empty) endPlay(true); else { claw.state = 'drop'; claw.phaseT = 0; releaseHook(); } }
+      else { const v = Math.min(claw.empty ? .9 : .45, d * 1.5) / Math.max(d, 1e-6); tvx = dx * v; tvz = dz * v; }   // 빈손이면 빨리 돌아감
       break;
     }
     case 'drop':                                   // 도착 → 잠깐 멈춰 흔들림을 가라앉힌 뒤 천천히 벌림
@@ -1176,10 +1229,7 @@ function stepClaw(dt) {
       }
       if (claw.phaseT > DROP_WAIT + 1.8) {
         for (const F of fingerJ) F.b.collisionFilterMask = 1;
-        claw.state = 'idle'; claw.open = .15; playEnd = performance.now(); releaseHook();
-        if (!pendingWin) { sfx.miss(); setGuide('다시 도전! 화면을 돌려 보고 코인을 넣어요'); }
-        if (plushes.length < STOCK_MIN) stock(4, true);
-        setButtons();
+        endPlay(true);
       }
       break;
   }
@@ -1187,7 +1237,6 @@ function stepClaw(dt) {
   swing(dt, accX, accZ);
 }
 let pendingWin = false, startAt = performance.now(), playEnd = -1e9;
-const inPlay = () => claw.state !== 'move' || performance.now() - playEnd < 3000;   // 레버로 움직이는 동안만 빼고 (끝난 뒤 쉬는 동안 칸막이에서 미끄러져 들어간 것도 당첨)
 function checkWins() {
   for (const P of [...plushes]) {
     const p = P.body.position;
@@ -1201,14 +1250,15 @@ function checkWins() {
       P.body.position.set(Math.min(.8, Math.max(-.2, p.x)), 1.3, Math.min(.55, Math.max(-.55, p.z)));
       P.body.velocity.set(0, 0, 0); P.body.angularVelocity.set(0, 0, 0); P.body.wakeUp();
     }
-    // 한 판 하는 중과 끝난 뒤 쉬는 동안 배출구로 들어간 건 실제 기계처럼 다 당첨 — 집게가 밀어서 칸막이 너머로 넘어간 것도.
+    // 배출구로 들어간 건 언제든(레버로 움직이는 중·쉬는 중에 저절로 굴러 들어가도) 실제 기계처럼 다 당첨 — 집게가 밀어서 칸막이 너머로 넘어간 것도.
     // 단, 이번 판 끝에 막 보충된 인형은 집게가 건드린 것만 (보충하다 저절로 굴러 들어간 걸 주지 않게)
-    else if (p.y < -.15) { P.gone = performance.now(); if (inPlay() && (P.round === round || P.born < round)) win(P); else if (AUTO) console.warn('SPILL', P.lv); }   // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
+    else if (p.y < -.15) { P.gone = performance.now(); if (P.round === round || P.born < round) win(P); else if (AUTO) console.warn('SPILL', P.lv); }   // 바닥이 두꺼워서 아래로 내려가는 길은 배출구뿐
     else if (p.y < -2 || Math.abs(p.x) > 1.3 || Math.abs(p.z) > 1.1) { console.warn('lost', P.lv, p.x, p.y, p.z); removePlush(P); }          // 혹시 밖으로 빠지면 정리
   }
 }
 function win(P) {
-  pendingWin = true; setGuide('잡았다…!'); fx.win = 3;
+  pendingWin = true; fx.win = 3;
+  if (claw.state === 'move') toast('🎉 배출구로 들어갔어요! 판이 끝나면 받아요'); else setGuide('잡았다…!');
   book[P.lv] = (book[P.lv] || 0) + 1; localStorage.setItem(BOOK_KEY, JSON.stringify(book));
   if ((bookSize[P.lv] || 0) < P.si) { bookSize[P.lv] = P.si; localStorage.setItem(SIZE_KEY, JSON.stringify(bookSize)); }
   sfx.win(); vib([30, 40, 60]); updateHud();
@@ -1219,12 +1269,19 @@ function win(P) {
 const winQ = [];
 function showWin() {
   const W = winQ[0]; if (!W) return;
+  if (claw.state !== 'idle') { setTimeout(showWin, 500); return; }   // 레버로 움직이는 중에 들어간 건 판이 끝나고 보여 줌
   openModal(`<h3>🎉 ${W.more ? '하나 더 뽑았어요!' : '뽑았어요!'}</h3>
-    <img class="prize-img" src="${dinoIcon(W.lv)}" width="140" height="140">
+    <div class="roar-box" id="roarBox"><i></i><i></i><img class="prize-img" src="${dinoIcon(W.lv)}" width="140" height="140"><b>크아앙!</b></div>
     <p style="font-size:24px">${SIZES[W.si].tag}${kindName(W.lv)}</p>
     ${W.si === 2 ? '<p style="color:#ffe066">👑 왕 크기! 정말 대단해요</p>' : W.si === 1 ? '<p style="color:#9fe8ff">⭐ 큰 인형이에요!</p>' : ''}
     <p>${W.n === 1 ? '✨ 처음 뽑은 공룡! 도감에 등록됐어요' : '벌써 ' + W.n + '개째예요'}</p>
     <div class="row"><button class="primary" id="okBtn">${winQ.length > 1 ? '다음 인형 보기' : '좋아요!'}</button></div>`);
+  setTimeout(() => sfx.roar(), 450);
+  $('roarBox').onclick = () => {                     // 누르면 또 포효
+    const el = $('roarBox'); el.classList.remove('again'); void el.offsetWidth;
+    for (const a of el.querySelectorAll('i, b')) { a.style.animation = 'none'; void a.offsetWidth; a.style.animation = ''; }
+    el.classList.add('again'); setTimeout(() => sfx.roar(), 450);
+  };
   $('okBtn').onclick = () => {
     winQ.shift();
     if (winQ.length) showWin();
@@ -1252,7 +1309,7 @@ $('bookBtn').onclick = () => {
 $('setBtn').onclick = () => {
   const row = (k, l) => `<div class="row"><button id="opt_${k}" style="background:${SET[k] ? 'linear-gradient(#2fbf71,#1c8a4f)' : 'linear-gradient(#4a4458,#2a2533)'}">${l}: ${SET[k] ? '켜짐' : '꺼짐'}</button></div>`;
   const GFX = { auto: '자동', high: '고화질', low: '저화질' };
-  openModal(`<h3>설정</h3>${row('sfx', '🔊 효과음')}${row('vib', '📳 진동')}
+  openModal(`<h3>설정</h3>${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
     <div class="row"><button id="opt_gfx">🎨 그래픽: ${GFX[SET.gfx]}${SET.gfx === 'auto' ? (hq ? ' (지금 고화질)' : ' (지금 저화질)') : ''}</button></div>
     <div class="row"><button id="fillCoin">🧪 코인 가득 채우기 (테스트용)</button></div>
     <div class="row"><button class="primary" id="closeBtn">닫기</button></div>`);
@@ -1261,7 +1318,7 @@ $('setBtn').onclick = () => {
     if (SET.gfx === 'auto') { autoLow = false; localStorage.removeItem('claw1_autolow'); perf = []; perfFrom = performance.now() + 1500; }
     localStorage.setItem('claw1_settings', JSON.stringify(SET)); applyQuality(); $('setBtn').onclick();
   };
-  for (const k of ['sfx', 'vib']) $('opt_' + k).onclick = () => { SET[k] = !SET[k]; localStorage.setItem('claw1_settings', JSON.stringify(SET)); $('setBtn').onclick(); };
+  for (const k of ['sfx', 'bgm', 'vib']) $('opt_' + k).onclick = () => { SET[k] = !SET[k]; localStorage.setItem('claw1_settings', JSON.stringify(SET)); if (SET[k]) audio(); $('setBtn').onclick(); };
   $('fillCoin').onclick = () => { coins = COIN_MAX; coinAt = Date.now(); saveCoins(); updateHud(); toast('코인을 ' + COIN_MAX + '개로 채웠어요'); };
   $('closeBtn').onclick = closeModal;
 };
@@ -1359,11 +1416,11 @@ const FIX = 1 / 60;
 
 // ================= 그래픽 품질 =================
 // 고화질 = 빛 번짐 + 선명한 해상도. '자동'이면 처음엔 고화질로 돌려 보고 느리면 낮춤
-const FORCE_HQ = location.search.includes('hq');
+const FORCE_HQ = location.search.includes('hq'), TOUCH = matchMedia('(pointer: coarse)').matches;
 let hq = false, post = null, autoLow = localStorage.getItem('claw1_autolow') === '1', perf = [], perfFrom = performance.now() + 2500;
 function applyQuality() {
   hq = FORCE_HQ || (!AUTO && (SET.gfx === 'high' || (SET.gfx === 'auto' && !autoLow)));
-  renderer.setPixelRatio(Math.min(hq ? 2 : 1.5, DPR));
+  renderer.setPixelRatio(Math.min(hq && !TOUCH ? 2 : 1.5, DPR));   // 폰은 1.5배면 충분히 선명 (2배는 그릴 점이 1.8배 → 금방 뜨거워짐)
   const ms = hq ? 1024 : 512;
   if (inner.shadow.mapSize.x !== ms) { inner.shadow.mapSize.set(ms, ms); if (inner.shadow.map) { inner.shadow.map.dispose(); inner.shadow.map = null; } }
   if (hq && !post) post = makeComposer(renderer, scene, camera);
@@ -1418,6 +1475,7 @@ function tick(h) {
   if (claw.state !== 'idle' && claw.state !== 'move') markTouched();
   checkWins();
 }
+let lastDraw = 0;
 function loop(now) {
   const dt = Math.min(.1, (now - last) / 1000); last = now;
   if (dt > 0) {
@@ -1431,7 +1489,13 @@ function loop(now) {
     }
     updateClawVisual();
     updateCamera(dt); animateFx(dt); watchPerf(dt);
-    if (!AUTO || (++frameN % 8 === 0 && !QS.has('nr'))) render();   // 자동 테스트 땐 가끔만 그림 (&nr = 아예 안 그림)
+    const st = claw.state;
+    music.update(fx.win > 0 || st === 'drop' || (st === 'return' && claw.empty) ? 'off' : st === 'move' ? 'tense' : st !== 'idle' ? 'roll' : now - playEnd < 2500 ? 'off' : 'fun',
+      st === 'move' && claw.time <= 5);
+    // 발열 줄이기: 기다리는 중 4초 넘게 안 만지면 30번/초, 30초 넘으면 15번/초만 그림 (판 하는 중·만지는 중은 60번)
+    const calm = !AUTO && st === 'idle' && !orbit.drag && fx.win <= 0 && !modal.classList.contains('show') ? now - lastInput : 0;
+    const gap = calm > 30000 ? 62 : calm > 4000 ? 30 : 0;
+    if (AUTO ? (++frameN % 8 === 0 && !QS.has('nr')) : now - lastDraw >= gap) { render(); lastDraw = now; }   // 자동 테스트 땐 가끔만 그림 (&nr = 아예 안 그림)
   }
   raf(loop);
 }
@@ -1447,7 +1511,7 @@ settle(300);
 for (let k = 0; k < 2 && plushes.length < STOCK_N; k++) { stock(STOCK_N - plushes.length, true); settle(200); }   // 낮은 칸막이 너머로 빠진 만큼 다시 채움
 setGuide('화면을 밀어 돌려 보고, 코인을 넣어요');
 updateClawVisual();
-window.__claw = { claw, plushes, insertCoin, beginDrop, dropNow, getHook: () => hook, TIP_L, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera, openFor, guardDist };   // 테스트용
+window.__claw = { music, claw, plushes, insertCoin, beginDrop, dropNow, getHook: () => hook, TIP_L, world, book, orbit, joy, carried, fingerJ, renderer, scene, camera, headBody, render, fx, updateCamera, openFor, guardDist };   // 테스트용
 requestAnimationFrame(loop);
 </script>
 </body>
