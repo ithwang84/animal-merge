@@ -835,24 +835,28 @@ const zoom = { k: 0, goal: 0, y: 0, at: { x: 0, z: 0 } }, _zl = new THREE.Vector
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', e => { orbit.zoom = Math.max(.4, Math.min(1.3, orbit.zoom * (1 + e.deltaY * .001))); }, { passive: true });
 }
-// 움직이는 동안 확대: 가위와 줄이 둘 다 꽉 차게 가까이 — 오른쪽 앞에서 조금 내려다봄(깊이가 보이게).
+// 놀 때 확대: 가위와 줄이 꽉 차게 가까이.
+//  옆 맞추기(기다림·① 옆으로) = 정면에서 조금 내려다봄 → 가위와 줄의 옆 자리가 그대로 보임
+//  깊이 맞추기(② 앞으로·싹둑·돌아감) = 오른쪽 옆에서 → 줄이 날 뿌리 은색 칸까지 얼마나 남았는지 보임
 // 천장 앞·옆 모서리에 시야가 가리지 않게 내려다보는 각도를 제한 (전엔 카메라가 천장 위로 가서 화면이 까맣게 됐음)
-const ACT_YAW = .42, ACT_ELEV = .9, CEIL_Y = TOP_Y - .04;
-const act = { k: 0, look: new THREE.Vector3(), r: 1, phi: 1, ok: false }, _al = new THREE.Vector3(), _cn = new THREE.Vector3(), _vx = new THREE.Vector3(), _vy = new THREE.Vector3(), _vz = new THREE.Vector3(), _L = new THREE.Vector3(), _sph2 = new THREE.Spherical();
+const ACT = { front: { yaw: 0, elev: .55 }, side: { yaw: 1.0, elev: .6 } }, CEIL_Y = TOP_Y - .04, CAM_Y = TOP_Y - .015;
+const act = { k: 0, look: new THREE.Vector3(), r: 1, phi: 1, yaw: 0, ok: false }, _al = new THREE.Vector3(), _cn = new THREE.Vector3(), _vx = new THREE.Vector3(), _vy = new THREE.Vector3(), _vz = new THREE.Vector3(), _L = new THREE.Vector3(), _sph2 = new THREE.Spherical();
 function capPhi(L, theta, phi, r) {
   const hx = Math.sin(theta), hz = Math.cos(theta);
   let dh = r * Math.sin(phi);
   if (hz > 1e-3) dh = Math.min(dh, (CAB.d - L.z) / hz);
   if (Math.abs(hx) > 1e-3) dh = Math.min(dh, (CAB.w - Math.sign(hx) * L.x) / Math.abs(hx));
-  return Math.max(phi, Math.PI / 2 - Math.atan2(CEIL_Y - L.y, Math.max(.03, dh)));
+  phi = Math.max(phi, Math.PI / 2 - Math.atan2(CEIL_Y - L.y, Math.max(.03, dh)));
+  return Math.max(phi, Math.acos(Math.min(1, (CAM_Y - L.y) / Math.max(.01, r))));   // 카메라 높이도 천장 앞 모서리 아래 (위로 가면 화면 위쪽이 천장·간판으로 막힘)
 }
-function actionTarget(dt, theta) {
+function actionTarget(dt, theta, side) {
   let rx, rz; if (P && !P.fallen) { ropeAt(_r); rx = _r.x; rz = _r.z; } else { rx = S.x; rz = S.z + SC.BL; }
-  const x0 = Math.min(S.x - .045, rx - .03), x1 = Math.max(S.x + .045, rx + .03);     // 집게날 V + 줄만 꽉 차게
-  const z0 = Math.min(S.z - .015, rz - .03), z1 = Math.max(S.z + SC.BL + .005, rz + .03);
-  const y0 = SY - .02, y1 = SY + .03;
-  _al.set((x0 + x1) / 2, SY + .01, (z0 + z1) / 2);
-  let phi = Math.PI / 2 - ACT_ELEV, r = act.ok ? act.r : 1;
+  const w = side ? .035 : .05;                       // 집게날 V + 줄만 꽉 차게 (옆에서 볼 땐 더 좁게)
+  const x0 = Math.min(S.x - w, rx - .025), x1 = Math.max(S.x + w, rx + .025);
+  const z0 = Math.min(S.z - (side ? .012 : .02), rz - .025), z1 = Math.max(S.z + SC.BL + .005, rz + .025);
+  const y0 = SY - .02, y1 = SY + (side ? .03 : .06);
+  _al.set((x0 + x1) / 2, SY + (side ? .005 : .015), (z0 + z1) / 2);
+  let phi = Math.PI / 2 - (side ? ACT.side.elev : ACT.front.elev), r = act.ok ? act.r : 1;
   phi = capPhi(_al, theta, phi, r);
   _vz.setFromSphericalCoords(1, phi, theta); _vx.set(Math.cos(theta), 0, -Math.sin(theta)); _vy.crossVectors(_vz, _vx);
   const tv = Math.tan(FOV0 * Math.PI / 360) * .86, th = tv * camera.aspect;
@@ -878,12 +882,15 @@ function updateCamera(dt = 0) {
   _sph.theta += orbit.yaw; _sph.phi = Math.min(1.5, Math.max(.15, _sph.phi - orbit.pitch)); _sph.radius *= orbit.zoom;
   camera.position.setFromSpherical(_sph).add(look);
   _cp.copy(look);
-  const moving = ['right', 'back', 'fwd', 'snip', 'ret'].includes(game.phase) && !QS.has('noact');
+  const ph = game.phase, side = ['back', 'fwd', 'snip', 'ret'].includes(ph);
+  const moving = !QS.has('noact') && (side || ph === 'right' || (ph === 'idle' && view.goal === 1 && P && !P.fallen && !pendingWin));
   if (dt) act.k += ((moving ? 1 : 0) - act.k) * Math.min(1, dt * 2.5); else if (AUTO) act.k = moving ? 1 : 0;
   if (!moving && act.k < .001) act.ok = false;
   if (act.k > .001) {                                  // 기본 카메라 ↔ 확대 카메라: 보는 점·각도·거리를 같이 섞음 (중간에도 천장에 안 가림)
-    const th2 = _sph.theta + ACT_YAW;
-    actionTarget(dt, th2);
+    const yawT = side ? ACT.side.yaw : ACT.front.yaw;
+    if (dt && act.ok) act.yaw += (yawT - act.yaw) * Math.min(1, dt * 3); else act.yaw = yawT;
+    const th2 = _sph.theta + act.yaw;
+    actionTarget(dt, th2, side);
     const e = act.k * act.k * (3 - 2 * act.k);
     _L.lerpVectors(look, act.look, e);
     const theta = _sph.theta + (th2 - _sph.theta) * e, r = _sph.radius + (act.r * orbit.zoom - _sph.radius) * e;

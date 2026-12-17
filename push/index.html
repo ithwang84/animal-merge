@@ -1051,15 +1051,15 @@ const orbit = { yaw: 0, pitch: 0, zoom: 1 }, _sph = new THREE.Spherical();
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', e => { orbit.zoom = Math.max(.45, Math.min(1.3, orbit.zoom * (1 + e.deltaY * .001))); }, { passive: true });
 }
-const ACT_YAW = .5, ACT_ELEV = .2;
-const act = { k: 0, look: new THREE.Vector3(), r: 1, ok: false }, _cp = new THREE.Vector3(), _al = new THREE.Vector3(), _acn = new THREE.Vector3(), _vx = new THREE.Vector3(), _vy = new THREE.Vector3(), _vz = new THREE.Vector3(), _L = new THREE.Vector3(), _sph2 = new THREE.Spherical();
-function actionTarget(dt, theta) {
+const ACT = { front: { yaw: 0, elev: .26 }, side: { yaw: .8, elev: .22 } };   // 높이·옆 맞출 땐 정면, 밀 땐 오른쪽 옆에서 (밀리는 깊이가 보이게)
+const act = { k: 0, look: new THREE.Vector3(), r: 1, yaw: 0, ok: false }, _cp = new THREE.Vector3(), _al = new THREE.Vector3(), _acn = new THREE.Vector3(), _vx = new THREE.Vector3(), _vy = new THREE.Vector3(), _vz = new THREE.Vector3(), _L = new THREE.Vector3(), _sph2 = new THREE.Spherical();
+function actionTarget(dt, theta, side) {
   const sy = SHELF.y.reduce((a, y) => y <= game.y + .005 ? y : a, SHELF.y[0]);   // 막대 바로 아래 선반
   const x0 = Math.max(-SHELF.w / 2 - .03, game.x - .13), x1 = Math.min(SHELF.w / 2 + .03, game.x + .13);
   const y0 = sy - .015, y1 = Math.max(sy + .19, game.y + .05);
   const z0 = -SHELF.d / 2 - .01, z1 = Math.max(SHELF.d / 2, game.z) + .02;
   _al.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  const phi = Math.PI / 2 - ACT_ELEV;
+  const phi = Math.PI / 2 - (side ? ACT.side.elev : ACT.front.elev);
   _vz.setFromSphericalCoords(1, phi, theta); _vx.set(Math.cos(theta), 0, -Math.sin(theta)); _vy.crossVectors(_vz, _vx);
   const tv = Math.tan(camera.fov * Math.PI / 360) * .9, th = tv * camera.aspect;
   let r = .62;
@@ -1067,8 +1067,8 @@ function actionTarget(dt, theta) {
     _acn.set(i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0).sub(_al);
     const cz = _acn.dot(_vz); r = Math.max(r, cz + Math.abs(_acn.dot(_vx)) / th, cz + Math.abs(_acn.dot(_vy)) / tv);
   }
-  if (!dt || !act.ok) { act.look.copy(_al); act.r = r; act.ok = true; return; }
-  const a = Math.min(1, dt * 4); act.look.lerp(_al, a); act.r += (r - act.r) * a;
+  if (!dt || !act.ok) { act.look.copy(_al); act.r = r; act.phi = phi; act.ok = true; return; }
+  const a = Math.min(1, dt * 4); act.look.lerp(_al, a); act.r += (r - act.r) * a; act.phi += (phi - act.phi) * a;
 }
 function updateCamera(dt = 0) {
   if (dt && !AUTO) {
@@ -1084,17 +1084,19 @@ function updateCamera(dt = 0) {
   _sph.theta += orbit.yaw; _sph.phi = Math.min(1.45, Math.max(.2, _sph.phi - orbit.pitch)); _sph.radius *= orbit.zoom;
   camera.position.setFromSpherical(_sph).add(look);
   _cp.copy(look);
-  // 움직이는 동안 확대: 막대 끝과 그 층 상품이 화면에 꽉 차게, 오른쪽 앞에서 살짝 비스듬히 (밀리는 깊이도 보이게)
-  const moving = ['up', 'right', 'push', 'hold', 'retract'].includes(game.state) && !QS.has('noact');
+  // 움직이는 동안 확대: 막대 끝과 그 층 상품이 화면에 꽉 차게 — 높이·옆 맞출 땐 정면, 밀 땐 오른쪽 옆에서
+  const side = ['push', 'hold', 'retract'].includes(game.state), moving = (side || game.state === 'up' || game.state === 'right') && !QS.has('noact');
   if (dt) act.k += ((moving ? 1 : 0) - act.k) * Math.min(1, dt * 2.5); else if (AUTO) act.k = moving ? 1 : 0;
   if (!moving && act.k < .001) act.ok = false;
   if (act.k > .001) {
-    const th2 = _sph.theta + ACT_YAW;
-    actionTarget(dt, th2);
+    const yawT = side ? ACT.side.yaw : ACT.front.yaw;
+    if (dt && act.ok) act.yaw += (yawT - act.yaw) * Math.min(1, dt * 3); else act.yaw = yawT;
+    const th2 = _sph.theta + act.yaw;
+    actionTarget(dt, th2, side);
     const e = act.k * act.k * (3 - 2 * act.k);
     _L.lerpVectors(look, act.look, e);
     const theta = _sph.theta + (th2 - _sph.theta) * e, r = _sph.radius + (act.r * orbit.zoom - _sph.radius) * e;
-    const phi = Math.min(1.45, Math.max(Math.PI / 2 - .3, _sph.phi + (Math.PI / 2 - ACT_ELEV - orbit.pitch * .5 - _sph.phi) * e));
+    const phi = Math.min(1.45, Math.max(Math.PI / 2 - .35, _sph.phi + (act.phi - orbit.pitch * .5 - _sph.phi) * e));
     _sph2.set(r, phi, theta); camera.position.setFromSpherical(_sph2).add(_L); _cp.copy(_L);
   }
   camera.lookAt(_cp);
