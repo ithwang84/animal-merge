@@ -175,9 +175,12 @@ const FONT = '"Black Han Sans", "Do Hyeon", sans-serif';
 
 // ================= 기계 값 (미터·초) =================
 const IW = .4, ID = .34, TOP_Y = .62, DECK_Y = -.5;  // 안쪽 반폭·반깊이, 천장, 바닥(구덩이 윗면)
-const HOOK_Y = TOP_Y - .03;                          // 줄을 건 고리 높이
+const PIPE_Y = TOP_Y - .022, CLIP_Y = .19;           // 위 파이프(고리 거는 곳)·아래 파이프(줄이 지나는 검은 클립) 높이 — 실제 기계처럼
+const PIPES_Z = [-.04, .07];                         // 파이프 두 줄(뒤·앞) — 고리는 이 중 하나에 걸림
+const HOOK_Y = PIPE_Y - .016;                        // 줄을 건 고리 (줄 위 끝)
 const SY = .3;                                       // 가위(레일) 높이
 const ROPE_L = .5;                                   // 고리 ~ 인형 등(줄 끝)
+const STR = { k: 1400, damp: .985, max: .06 };       // 두 파이프 사이 팽팽한 줄: 밀면 휘었다가 돌아옴 (용수철·감쇠·최대 휨)
 const STRANDS = 3, SLIP = .004;                      // 줄 가닥 수, 한 가닥 끊길 때마다 줄이 늘어나는 길이
 const STRAND_COL = [0xff8fc8, 0x7fe8c8, 0xffe08a];   // 가닥 색 (어느 가닥이 끊겼는지 보이게)
 const PLUSH_S = 1.0;                                 // 큰 인형 배율
@@ -186,10 +189,11 @@ const SC = { BL: .095, open: .4, guard: .016, cutW: .008, rr: .003, bt: .002, jw
 const ZONE_A = SC.guard + .002, ZONE_B = ZONE_A + SC.cutW;   // 나사에서 이 거리 사이에 줄이 있으면 싹둑 (날에 은색 면도날 칸으로 보임)
 const CAB = { w: IW + .06, d: ID + .06 };            // 통 바깥 반폭·반깊이 (천장 모서리)
 const RAIL_Z = -ID + .035;                           // 천장 뒤쪽 X 레일 (십자 슬라이드)
-const CASE = { w: .08, d: .09, h: .066, gap: .006, bot: .012 };   // 가위 상자: 나사 뒤, 바닥은 날보다 살짝 아래
+const FACE = .013;                                   // 가위 상자 앞면 = 나사보다 1.3cm 앞 (줄이 여기 닿으면 더 못 들어감 = 막이)
+const CASE = { w: .085, d: .075, h: .07, bot: .016 };   // 가위 상자 (이발 가위 한 자루가 상자를 관통: 앞은 날, 뒤는 손잡이 고리)
 const HOME = { x: -.27, z: -.2 };                    // 가위 나사 처음 자리 (뒤 왼쪽 — 뒤에서 앞으로 나옴)
 const XMAX = .27, ZMAX = ID - .02 - SC.BL;
-const HOOK_RANGE = { x: .13, z0: -.06, z1: .08 };    // 새 인형을 거는 고리 자리 (보이게 매번 다름)
+const HOOK_XR = .13;                                 // 새 인형을 거는 고리의 옆 범위 (파이프 위 자리는 보이게 매번 다름)
 const ROUND_T = 15;
 const PIT = { x: 0, z: -.04, w: .72, d: .54, depth: .34 };   // 인형이 떨어지는 구덩이 (바닥 대부분)
 const G = 9.8, DAMP = .996;
@@ -305,75 +309,84 @@ const BXG = (w, h, d) => new THREE.BoxGeometry(w, h, d), CYL = (a, b, h, n = 24)
   fx.bulbPos = pts; scene.add(fx.bulbs);
   for (const z of [-1, 1]) add(BXG(IW * 2, .008, .008), neonMint, 0, DECK_Y + .004, z * (ID - .006));
   for (const s of [-1, 1]) add(BXG(.008, .008, ID * 2), neonMint, s * (IW - .006), DECK_Y + .004, 0);
+  // 상품 거는 위 파이프 + 줄이 지나는 아래 파이프 (크롬, 양옆 받침)
+  const pipeM = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: .16 });
+  for (const z of PIPES_Z) for (const y of [PIPE_Y, CLIP_Y]) {
+    add(CYL(.008, .008, IW * 2, 20), pipeM, 0, y, z, { rz: Math.PI / 2 });
+    for (const sx of [-1, 1]) add(BXG(.012, .03, .03), paintDark, sx * (IW - .006), y, z);
+  }
   // 십자 슬라이드의 X 레일 (천장 뒤쪽)
   add(BXG(IW * 2 - .02, .014, .022), chromeMat, 0, TOP_Y - .02, RAIL_Z);
   add(BXG(IW * 2 - .02, .006, .03), paintDark, 0, TOP_Y - .01, RAIL_Z);
 })();
 
 // ================= 가위 =================
-// 바버컷식 가위 장치: 천장 십자 슬라이드(뒤쪽 X 레일 → 앞뒤로 늘어나는 Y 팔) → 기둥 → 가위 상자. 상자 앞 아래 나사에서 납작한 집게날 두 개가 앞(+z, 손님 쪽)으로 나옴.
-// 나사(가운데) 기준: 날은 +z 로 뻗고, 오른날·왼날이 ±ang 만큼 벌어짐. 아래 날 뿌리에 면도날(은색 칸), 위 날엔 같은 자리에 누름 고무(빨강) = 잘리는 구간.
+// 바버컷식: 천장 십자 슬라이드(뒤쪽 X 레일 → 앞뒤로 늘어나는 Y 팔) → 회색 기둥 → 스티커 붙은 가위 상자.
+// 이발 가위 한 자루가 상자 아래쪽을 앞뒤로 관통 — 앞(+z, 손님 쪽)으로 날, 뒤로 빨간 손가락 고리. 가위 반쪽마다 날·손잡이가 한 몸이라 같이 벌어지고 오므라듦.
+// 나사(S)는 상자 안. 판정 선(날 안쪽 모서리)은 나사를 지남. 아래 날 뿌리에 면도날(은색 칸), 위 날엔 누름 고무(빨강) = 잘리는 구간.
 const S = { x: HOME.x, z: HOME.z, ang: SC.open, close: 0, hit: true };
 const scis = new THREE.Group(); scene.add(scis);
-const blades = [], deco = [];
-const CASE_Z = -(CASE.gap + CASE.d / 2), CASE_TOP = -CASE.bot + CASE.h, POST_TOP = TOP_Y - .055;   // 상자 가운데 z·윗면 y (나사 기준), 기둥 위 끝 (월드 y)
+const blades = [];
+const CASE_Z = FACE - CASE.d / 2, CASE_TOP = -CASE.bot + CASE.h, POST_TOP = TOP_Y - .055;   // 상자 가운데 z·윗면 y (나사 기준), 기둥 위 끝 (월드 y)
 {
-  const jawGeo = (() => {                            // 집게날: 곧은 납작한 판, 끝은 둥글게 (안쪽 모서리 x=0 이 나사를 지나는 날)
-    const w = SC.jw, L = SC.BL, sh = new THREE.Shape();
-    sh.moveTo(0, -.012); sh.lineTo(w, -.012); sh.lineTo(w, L - w * .8); sh.quadraticCurveTo(w, L, w * .3, L); sh.lineTo(0, L); sh.lineTo(0, -.012);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: .004, bevelEnabled: false, curveSegments: 6 }); g.rotateX(Math.PI / 2); g.translate(0, .002, 0); return g;
+  const bladeGeo = (() => {                          // 이발 가위 날: 안쪽 모서리 곧고(x=0, 나사를 지남), 등은 살짝 볼록, 끝은 뾰족
+    const L = SC.BL, sh = new THREE.Shape();
+    sh.moveTo(0, -.03); sh.lineTo(.01, -.03); sh.lineTo(.0115, 0); sh.quadraticCurveTo(.0125, L * .5, .005, L * .93); sh.lineTo(0, L); sh.lineTo(0, -.03);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: .0032, bevelEnabled: true, bevelThickness: .0005, bevelSize: .0005, bevelSegments: 1, curveSegments: 8 });
+    g.rotateX(Math.PI / 2); g.translate(0, .0016, 0); return g;
   })();
-  const jawMat = new THREE.MeshStandardMaterial({ color: 0xc3cdd8, metalness: .7, roughness: .3, emissive: 0x1c2630, emissiveIntensity: .5 });
-  const razorMat = new THREE.MeshStandardMaterial({ color: 0xeafcff, metalness: .9, roughness: .1, emissive: 0x7fe0ff, emissiveIntensity: .6 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xdfe6ee, metalness: .85, roughness: .2, emissive: 0x1c2630, emissiveIntensity: .35 });
+  const razorMat = new THREE.MeshStandardMaterial({ color: 0xf2fdff, metalness: .9, roughness: .08, emissive: 0x7fe0ff, emissiveIntensity: .55 });
   const padMat = std(0xff4f73, { emissive: 0xff2050, emissiveIntensity: .3, roughness: .6 });
+  const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xd3203a, metalness: .15, roughness: .3, clearcoat: 1 });
   const zl = ZONE_B - ZONE_A, zc = (ZONE_A + ZONE_B) / 2;
-  for (const s of [-1, 1]) {                         // s=+1: 아래 날(면도날), s=-1: 위 날(누름판)
+  for (const s of [-1, 1]) {                         // s=+1: 아래 반쪽(면도날), s=-1: 위 반쪽(누름판)
     const b = new THREE.Group(); scis.add(b);
-    const y = s > 0 ? -.0022 : .0022;
-    const m = add(jawGeo, jawMat, 0, y, 0, { parent: b, cast: true }); if (s < 0) m.scale.x = -1;   // 왼날은 거울
-    add(BXG(.0055, .0072, zl), s > 0 ? razorMat : padMat, s * .003, y, zc, { parent: b });          // 잘리는 칸 (날 안쪽 모서리)
+    const y = s > 0 ? -.0019 : .0019;
+    const m = add(bladeGeo, steel, 0, y, 0, { parent: b, cast: true }); if (s < 0) m.scale.x = -1;   // 왼날은 거울
+    add(BXG(.0055, .0062, zl), s > 0 ? razorMat : padMat, s * .003, y, zc, { parent: b });          // 잘리는 칸 (날 안쪽 모서리)
+    // 손잡이: 나사에서 뒤로 곧게 (반쪽 한 몸) — 상자 뒤로 나와 손가락 고리
+    add(BXG(.0075, .0036, .075), steel, 0, y, -.065, { parent: b });
+    add(new THREE.TorusGeometry(.0145, .0042, 10, 26), ringMat, -s * .006, y, -.112, { parent: b, rx: Math.PI / 2, cast: true });
+    if (s < 0) add(new THREE.TorusGeometry(.009, .0028, 6, 14, Math.PI * .9), ringMat, .016, y, -.122, { parent: b, rx: Math.PI / 2, rz: .6 });   // 새끼손가락 걸이
     blades.push({ s, g: b });
   }
-  add(CYL(.011, .011, .016, 20), pinkMat, 0, 0, 0, { parent: scis, cast: true });                 // 나사 (막이)
-  add(CYL(.005, .005, .018, 12), chromeMat, 0, 0, 0, { parent: scis });
-  // 가위 상자: 앞면은 어두운 판(날·줄이 잘 보이게) + 위쪽에 그림, 옆면은 민트·분홍 사선 줄무늬 (직접 그림)
-  const side = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#f4fbff'; g.fillRect(0, 0, w, h); g.lineWidth = 30;
-    for (let i = -8; i < 10; i++) { g.strokeStyle = i % 2 ? '#35d8b4' : '#ff6fb0'; g.beginPath(); g.moveTo(i * 46, h + 10); g.lineTo(i * 46 + h + 20, -10); g.stroke(); }
+  // 가위 상자: 스티커 느낌 그림(직접 그림) — 옆·뒤는 민트·분홍 사선 줄무늬 스티커(흰 테두리), 앞은 어두운 판 + ✂ 로고 (날·줄이 잘 보이게)
+  const side = canvasTex(256, 220, (g, w, h) => {
+    g.fillStyle = '#e8eef4'; g.fillRect(0, 0, w, h);
+    g.save(); g.beginPath(); g.rect(14, 14, w - 28, h - 28); g.clip();
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.lineWidth = 24;
+    for (let i = -8; i < 10; i++) { g.strokeStyle = i % 2 ? '#35d8b4' : '#ff6fb0'; g.beginPath(); g.moveTo(i * 40, h + 10); g.lineTo(i * 40 + h + 20, -10); g.stroke(); }
+    g.fillStyle = 'rgba(13,26,38,.82)'; g.fillRect(14, h * .36, w - 28, h * .3);
+    g.fillStyle = '#ffd04a'; g.font = `46px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('싹둑!', w / 2, h * .515);
+    g.restore();
   });
   const front = canvasTex(256, 212, (g, w, h) => {
     g.fillStyle = '#0d1a26'; g.fillRect(0, 0, w, h);
     g.strokeStyle = '#35f0c4'; g.lineWidth = 8; g.strokeRect(6, 6, w - 12, h - 12);
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#35f0c4'; g.font = 'bold 84px sans-serif'; g.fillText('✂', w / 2, h * .3);
-    g.fillStyle = '#ffd04a'; g.font = `40px ${FONT}`; g.fillText('싹둑', w / 2, h * .6);
+    g.fillStyle = '#35f0c4'; g.font = 'bold 80px sans-serif'; g.fillText('\u2702', w / 2, h * .32);
+    g.fillStyle = '#ffffff'; g.fillRect(w * .2, h * .7, w * .6, 10); g.fillRect(w * .2, h * .78, w * .6, 4);   // 날 나오는 틈
   });
-  const sideM = std(0xffffff, { map: side, roughness: .4, emissive: 0xffffff, emissiveMap: side, emissiveIntensity: .12 });
-  const frontM = std(0xffffff, { map: front, roughness: .5, emissive: 0xffffff, emissiveMap: front, emissiveIntensity: .45 });
-  const caseM = new THREE.Mesh(BXG(CASE.w, CASE.h, CASE.d), [sideM, sideM, paintDark, paintDark, frontM, paintDark]);
+  const metal = new THREE.MeshStandardMaterial({ color: 0xb7bfc8, metalness: .75, roughness: .35 });
+  const sideM = std(0xffffff, { map: side, roughness: .35, emissive: 0xffffff, emissiveMap: side, emissiveIntensity: .12 });
+  const frontM = std(0xffffff, { map: front, roughness: .5, emissive: 0xffffff, emissiveMap: front, emissiveIntensity: .4 });
+  const caseM = new THREE.Mesh(BXG(CASE.w, CASE.h, CASE.d), [sideM, sideM, metal, metal, frontM, sideM]);
   caseM.position.set(0, -CASE.bot + CASE.h / 2, CASE_Z); caseM.castShadow = caseM.receiveShadow = true; scis.add(caseM);
-  add(BXG(CASE.w + .006, .006, CASE.d + .006), chromeMat, 0, CASE_TOP, CASE_Z, { parent: scis });      // 윗 테
-  add(BXG(CASE.w + .004, .004, CASE.d + .004), chromeMat, 0, -CASE.bot, CASE_Z, { parent: scis });     // 바닥 덮개
-  // 기둥 + Y 수레 + 꼬인 전선
-  const postL = POST_TOP - (SY + CASE_TOP);
-  add(BXG(.018, postL, .018), chromeMat, 0, CASE_TOP + postL / 2, CASE_Z, { parent: scis });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(CYL(.0028, .0028, .002, 10), chromeMat, sx * (CASE.w / 2 - .008), CASE_TOP + .001, CASE_Z + sz * (CASE.d / 2 - .008), { parent: scis });   // 윗면 나사 4개
+  add(BXG(CASE.w + .003, .004, CASE.d + .003), metal, 0, -CASE.bot, CASE_Z, { parent: scis });       // 바닥 덮개
+  // 회색 각기둥 + Y 수레 + 꼬인 흰 전선
+  const postL = POST_TOP - (SY + CASE_TOP), postM = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: .6, roughness: .38 });
+  add(BXG(.02, postL, .02), postM, 0, CASE_TOP + postL / 2, CASE_Z, { parent: scis });
   add(BXG(.044, .024, .05), paintDark, 0, POST_TOP - SY + .006, CASE_Z, { parent: scis });
   class Coil extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { const a = t * Math.PI * 2 * 22; return o.set(Math.cos(a) * .0065, t * postL, Math.sin(a) * .0065); } }
-  add(new THREE.TubeGeometry(new Coil(), 420, .0017, 5, false), std(0xf2f2ee, { roughness: .5 }), .026, CASE_TOP, CASE_Z + .014, { parent: scis });
-  // 상자 왼쪽에 튀어나온 가위 손잡이 고리 (꾸밈, 날과 같이 오므라듦)
-  for (const s of [-1, 1]) {
-    const g = new THREE.Group(); g.position.set(-CASE.w / 2, .02, CASE_Z + .02 + s * .003); scis.add(g);
-    add(BXG(.026, .005, .005), pinkMat, -.013, 0, 0, { parent: g });
-    add(new THREE.TorusGeometry(.012, .0035, 8, 22), pinkMat, -.036, 0, 0, { parent: g, cast: true });
-    deco.push({ s, g });
-  }
+  add(new THREE.TubeGeometry(new Coil(), 420, .0017, 5, false), std(0xf2f2ee, { roughness: .5 }), .028, CASE_TOP, CASE_Z + .012, { parent: scis });
 }
 const xCar = add(BXG(.07, .03, .05), paintDark, 0, TOP_Y - .032, RAIL_Z);   // X 수레 (레일을 따라 옆으로)
 const boom = add(BXG(.018, .012, 1), chromeMat, 0, TOP_Y - .045, 0);        // Y 팔 (X 수레 → 가위 기둥, 앞뒤로 늘어남)
 function placeScissors() {
   scis.position.set(S.x, SY, S.z);
-  for (const B of blades) B.g.rotation.y = B.s * S.ang;   // 오른날(+): +z 에서 +x 쪽으로 벌어짐
-  for (const D of deco) D.g.rotation.z = D.s * (.12 + .25 * S.ang / SC.open);
+  for (const B of blades) B.g.rotation.y = B.s * S.ang;   // 오른날(+): +z 에서 +x 쪽으로 벌어짐 (손잡이는 반대로)
   xCar.position.x = S.x;
   const z0 = RAIL_Z, z1 = S.z + CASE_Z + .026, len = Math.max(.01, z1 - z0);
   boom.position.set(S.x, TOP_Y - .045, z0 + len / 2); boom.scale.z = len;
@@ -385,23 +398,30 @@ function randomLv() { let r = Math.random() * DINOS.slice(1).reduce((a, d) => a 
 let dinosReady = false;
 const dinoReady = prepareDinos(!AUTO).catch(() => {}).then(() => { dinosReady = true; if (P && !P.mesh) makeMesh(P); });
 let P = null;                                        // 지금 매달린 인형 { lv, H(고리), L(줄 길이), left(남은 가닥), cut[3], sCut(고리에서 끊긴 곳까지), p/q(줄 끝 위치), mesh, fallen }
-const hookG = new THREE.Group(); scene.add(hookG);
-add(CYL(.02, .024, .012, 20), paintDark, 0, TOP_Y - .01, 0, { parent: hookG });
-add(new THREE.TorusGeometry(.01, .0025, 8, 20), chromeMat, 0, HOOK_Y + .008, 0, { parent: hookG, cast: true });
+const hookG = new THREE.Group(); scene.add(hookG);   // 위 파이프의 고리 볼트
+add(CYL(.004, .004, PIPE_Y - HOOK_Y - .004, 10), chromeMat, 0, (PIPE_Y + HOOK_Y) / 2 + .004, 0, { parent: hookG });
+add(new THREE.TorusGeometry(.0075, .002, 8, 18), chromeMat, 0, HOOK_Y + .002, 0, { parent: hookG, cast: true });
+const clipG = new THREE.Group(); scene.add(clipG);   // 아래 파이프의 검은 클립 (줄이 이 안을 지나감)
+add(BXG(.018, .026, .024), std(0x15171c, { roughness: .45 }), 0, CLIP_Y, 0, { parent: clipG, cast: true });
+add(BXG(.02, .004, .026), std(0x2a2d35, { roughness: .4 }), 0, CLIP_Y + .014, 0, { parent: clipG });
 const strandGeo = CYL(1, 1, 1, 6), frayGeo = new THREE.ConeGeometry(1.6, 1, 6);
 const strands = STRAND_COL.map(c => {
   const mat = std(c, { roughness: .85 });
-  const seg = [0, 1].map(() => { const m = new THREE.Mesh(strandGeo, mat); m.castShadow = true; scene.add(m); return m; });
+  const seg = [0, 1, 2, 3].map(() => { const m = new THREE.Mesh(strandGeo, mat); m.castShadow = true; scene.add(m); return m; });
   const fray = [0, 1].map(() => { const m = new THREE.Mesh(frayGeo, mat); scene.add(m); return m; });
   return { seg, fray };
 });
+// 줄: 고리 H → (가위 높이에서 휜 자리 K = H + D) → 클립 C → 인형 등 p. 두 파이프 사이는 팽팽(용수철), 인형은 클립 아래 짧은 진자.
 function newPlush(o = {}) {
   if (P) { if (P.mesh) scene.remove(P.mesh); if (P.body) world.removeBody(P.body); }
-  P = { lv: o.lv || randomLv(), H: new THREE.Vector3(o.hx ?? (Math.random() * 2 - 1) * HOOK_RANGE.x, HOOK_Y, o.hz ?? HOOK_RANGE.z0 + Math.random() * (HOOK_RANGE.z1 - HOOK_RANGE.z0)),
-        left: o.left ?? STRANDS, cut: o.cut ? [...o.cut] : [0, 1, 2].map(j => j < STRANDS - (o.left ?? STRANDS) ? 1 : 0), sCut: o.sCut ?? (HOOK_Y - SY), mesh: null, fallen: false, p: new THREE.Vector3(), q: new THREE.Vector3(), spin: 0 };
-  P.L = ROPE_L + (STRANDS - P.left) * SLIP;
-  P.p.copy(P.H).y -= P.L; P.q.copy(P.p);
-  hookG.position.set(P.H.x, 0, P.H.z);
+  const hz = o.hz == null ? PIPES_Z[Math.random() < .5 ? 0 : 1] : PIPES_Z.reduce((a, z) => Math.abs(z - o.hz) < Math.abs(a - o.hz) ? z : a);
+  P = { lv: o.lv || randomLv(), H: new THREE.Vector3(Math.max(-HOOK_XR, Math.min(HOOK_XR, o.hx ?? (Math.random() * 2 - 1) * HOOK_XR)), HOOK_Y, hz),
+        left: o.left ?? STRANDS, cut: o.cut ? [...o.cut] : [0, 1, 2].map(j => j < STRANDS - (o.left ?? STRANDS) ? 1 : 0), sCut: HOOK_Y - SY,
+        D: { x: 0, z: 0 }, Dq: { x: 0, z: 0 }, mesh: null, fallen: false, p: new THREE.Vector3(), q: new THREE.Vector3(), spin: 0 };
+  P.C = new THREE.Vector3(P.H.x, CLIP_Y, P.H.z);
+  P.L = ROPE_L - (HOOK_Y - CLIP_Y) + (STRANDS - P.left) * SLIP;   // 클립 아래 길이
+  P.p.copy(P.C).y -= P.L; P.q.copy(P.p);
+  hookG.position.set(P.H.x, 0, P.H.z); clipG.position.set(P.C.x, 0, P.C.z);
   if (dinosReady) makeMesh(P);
   saveRope(); updateRopeInfo();
   return P;
@@ -413,63 +433,67 @@ function makeMesh(Q) {
   Q.phys = d.phys.map(s => ({ r: s.r * PLUSH_S, x: s.x * PLUSH_S, y: s.y * PLUSH_S, z: s.z * PLUSH_S }));
 }
 const _r = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(), _x = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4(), _f = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0);
-// 가위 높이에서 줄이 지나는 자리 (줄은 고리→줄 끝 곧은 선). 돌려주는 k = 줄 끝이 움직일 때 이 자리가 움직이는 비율
-function ropeAt(out) { const k = (P.H.y - SY) / Math.max(.05, P.H.y - P.p.y); out.set(P.H.x + (P.p.x - P.H.x) * k, SY, P.H.z + (P.p.z - P.H.z) * k); return k; }
-// 가위(나사 막이 + 두 칼날)가 줄을 밀어냄 — 가위 높이 평면(xz)에서 줄 원과 막이/칼날의 겹침을 풀고, 그만큼 줄 끝(인형)을 움직임
+// 가위 높이에서 줄이 지나는 자리 (= 고리 바로 아래 + 휜 만큼)
+function ropeAt(out) { out.set(P.H.x + P.D.x, SY, P.H.z + P.D.z); return 1; }
+// 가위(상자 앞면 막이 + 두 날)가 줄을 밀어냄 — 가위 높이 평면(xz)에서 줄 원과의 겹침을 풀고, 그만큼 줄이 휨
 function collide() {
   if (!P || P.fallen || !S.hit) return;
-  const k = ropeAt(_r);
+  ropeAt(_r);
   let rx = _r.x - S.x, rz = _r.z - S.z; const ox = rx, oz = rz;
   for (let pass = 0; pass < 2; pass++) {
-    const dist = Math.hypot(rx, rz);
-    if (dist < SC.guard) { if (dist < 1e-6) { rx = 0; rz = -SC.guard; } else { rx *= SC.guard / dist; rz *= SC.guard / dist; } }
-    for (const s of [-1, 1]) {                       // 집게날 = 날 가운데 선을 따라 둥근 막대 (안쪽 모서리는 나사를 지나는 선)
+    if (rz < SC.guard && rz > SC.guard - CASE.d && Math.abs(rx) < CASE.w / 2 + SC.rr) rz = SC.guard;   // 상자 앞면(평평) — 눌린 줄이 옆으로 안 미끄러짐
+    for (const s of [-1, 1]) {                       // 날 = 날 가운데 선을 따라 둥근 막대 (안쪽 모서리는 나사를 지나는 선)
       const dx = s * Math.sin(S.ang), dz = Math.cos(S.ang), ox = s * Math.cos(S.ang) * SC.jw / 2, oz = -Math.sin(S.ang) * SC.jw / 2;
       const t = Math.max(0, Math.min(SC.BL - SC.jw / 2, (rx - ox) * dx + (rz - oz) * dz)), cx = ox + dx * t, cz = oz + dz * t;
       let nx = rx - cx, nz = rz - cz; const dd = Math.hypot(nx, nz), minD = SC.jw / 2 + SC.rr;
       if (dd < minD) { if (dd < 1e-7) { nx = s * Math.cos(S.ang); nz = -Math.sin(S.ang); } else { nx /= dd; nz /= dd; } rx = cx + nx * minD; rz = cz + nz * minD; }
     }
   }
-  if (rx !== ox || rz !== oz) { P.p.x += (rx - ox) / k; P.p.z += (rz - oz) / k; }
+  if (rx !== ox || rz !== oz) { P.D.x += rx - ox; P.D.z += rz - oz; }
 }
 function stepRope(dt) {
   if (!P || P.fallen) return;
-  const vx = (P.p.x - P.q.x) * DAMP, vy = (P.p.y - P.q.y) * DAMP, vz = (P.p.z - P.q.z) * DAMP;
-  P.q.copy(P.p); P.p.x += vx; P.p.y += vy - G * dt * dt; P.p.z += vz;
+  const D = P.D, Dq = P.Dq, vx = (D.x - Dq.x) * STR.damp, vz = (D.z - Dq.z) * STR.damp;   // 팽팽한 줄: 용수철로 제자리
+  Dq.x = D.x; Dq.z = D.z; D.x += vx - STR.k * D.x * dt * dt; D.z += vz - STR.k * D.z * dt * dt;
   collide();
-  _d.subVectors(P.p, P.H); P.p.copy(P.H).addScaledVector(_d, P.L / (_d.length() || 1e-6));
+  const m = Math.hypot(D.x, D.z); if (m > STR.max) { D.x *= STR.max / m; D.z *= STR.max / m; }
+  const px = (P.p.x - P.q.x) * DAMP, py = (P.p.y - P.q.y) * DAMP, pz = (P.p.z - P.q.z) * DAMP;   // 인형: 클립 아래 진자
+  P.q.copy(P.p); P.p.x += px; P.p.y += py - G * dt * dt; P.p.z += pz;
+  _d.subVectors(P.p, P.C); P.p.copy(P.C).addScaledVector(_d, P.L / (_d.length() || 1e-6));
   P.spin += dt;
 }
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _o = new THREE.Vector3(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _dir = new THREE.Vector3(), _c = new THREE.Vector3(), _q = new THREE.Quaternion();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _o = new THREE.Vector3(), _K = new THREE.Vector3(), _u1 = new THREE.Vector3(), _u2 = new THREE.Vector3(), _dn = new THREE.Vector3(), _dir = new THREE.Vector3(), _c = new THREE.Vector3(), _q = new THREE.Quaternion();
 function setSeg(m, a, b, r) {
   _d.subVectors(b, a); const l = _d.length(); if (l < 1e-4) { m.visible = false; return; }
   m.visible = true; m.position.addVectors(a, b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(_Y, _d.divideScalar(l)); m.scale.set(r, l, r);
 }
-function setFray(m, at, dirSign, r) {                // 끊긴 끝: 작은 술 (가닥 방향으로)
-  m.visible = true; m.position.copy(at).addScaledVector(_dir, dirSign * .004); m.quaternion.setFromUnitVectors(_Y, _f.copy(_dir).multiplyScalar(-dirSign)); m.scale.set(r, .008, r);
+function setFray(m, at, dir, r) {                    // 끊긴 끝: 작은 술 (dir = 끊긴 끝이 향한 쪽)
+  m.visible = true; m.position.copy(at).addScaledVector(dir, .004); m.quaternion.setFromUnitVectors(_Y, _f.copy(dir).negate()); m.scale.set(r, .008, r);
 }
 function placeRope() {
   if (!P) return;
-  const H = P.H, E = _b;
-  if (P.fallen) E.copy(H).y -= P.sCut + .006; else E.copy(P.p);
-  _dir.subVectors(E, H); const len = _dir.length(); _dir.divideScalar(len || 1);
-  _e1.crossVectors(_dir, _z.set(0, 0, 1)); if (_e1.lengthSq() < 1e-6) _e1.set(1, 0, 0); _e1.normalize(); _e2.crossVectors(_dir, _e1).normalize();
-  const R = .0016, OFF = .0019;
+  const H = P.H, C = P.C, R = .0016, OFF = .0019, gap = .011;
+  _K.set(H.x + P.D.x, SY, H.z + P.D.z);
   strands.forEach((st, j) => {
     const ph = j * Math.PI * 2 / 3 + .4;
-    _o.copy(_e1).multiplyScalar(Math.cos(ph) * OFF).addScaledVector(_e2, Math.sin(ph) * OFF);
+    _o.set(Math.cos(ph) * OFF, 0, Math.sin(ph) * OFF);
+    for (const m of st.seg) m.visible = false; st.fray[0].visible = st.fray[1].visible = false;
     _a.copy(H).add(_o);
-    if (st.extra) st.extra.visible = false;
-    if (P.fallen) { _c.copy(E).add(_o); setSeg(st.seg[0], _a, _c, R); st.seg[1].visible = false; setFray(st.fray[0], _c, 1, R); st.fray[1].visible = false; return; }
-    if (!P.cut[j]) { _c.copy(E).add(_o); setSeg(st.seg[0], _a, _c, R); st.seg[1].visible = false; st.fray[0].visible = st.fray[1].visible = false; return; }
-    const gap = .011;                                 // 끊긴 가닥: 끊긴 곳에 틈 + 술, 끊긴 끝은 바깥으로 삐져나옴
-    _c.copy(H).addScaledVector(_dir, P.sCut - gap - .02).add(_o); _a.copy(H).add(_o); setSeg(st.seg[0], _a, _c, R);
-    _a.copy(_c); _c.copy(H).addScaledVector(_dir, P.sCut - gap).addScaledVector(_o, 3.2); setSeg(st.seg[0], _a, _c, R); setFray(st.fray[0], _c, 1, R * 1.6);
-    _a.copy(H).add(_o); _f.copy(H).addScaledVector(_dir, P.sCut - gap - .02).add(_o); setSeg(st.extra || (st.extra = (() => { const m = new THREE.Mesh(strandGeo, st.seg[0].material); m.castShadow = true; scene.add(m); return m; })()), _a, _f, R);
-    _c.copy(H).addScaledVector(_dir, P.sCut + gap).addScaledVector(_o, 3.2); _f.copy(E).add(_o); setSeg(st.seg[1], _c, _f, R); setFray(st.fray[1], _c, -1, R * 1.6);
+    if (P.fallen) {                                  // 떨어진 뒤: 고리에 끊긴 위쪽만 매달림
+      _c.copy(H).add(_o); _c.y -= P.sCut + .006; setSeg(st.seg[0], _a, _c, R); setFray(st.fray[0], _c, _dir.set(0, -1, 0), R); return;
+    }
+    const Kc = _b.copy(_K).add(_o), Cc = _c.copy(C).add(_o);
+    if (!P.cut[j]) setSeg(st.seg[0], _a, Kc, R), setSeg(st.seg[1], Kc, Cc, R);
+    else {                                           // 끊긴 가닥: 끊긴 곳에 틈 + 술, 끊긴 끝은 바깥으로 삐져나옴
+      _dir.subVectors(Kc, _a).normalize(); _u1.copy(Kc).addScaledVector(_dir, -gap).addScaledVector(_o, 2.2);
+      setSeg(st.seg[0], _a, _u1, R); setFray(st.fray[0], _u1, _dir, R * 1.6);
+      _dn.subVectors(Cc, Kc).normalize(); _u2.copy(Kc).addScaledVector(_dn, gap).addScaledVector(_o, 2.2);
+      setSeg(st.seg[1], _u2, Cc, R); setFray(st.fray[1], _u2, _dn.negate(), R * 1.6);
+    }
+    _a.copy(P.p).add(_o); setSeg(st.seg[2], Cc, _a, R);
   });
   if (P.mesh && !P.fallen) {
-    _up.subVectors(H, P.p).normalize();
+    _up.subVectors(C, P.p).normalize();
     const yaw = Math.sin(P.spin * .55) * .45;        // 줄이 꼬였다 풀리며 천천히 도는 모습 (보기용)
     _f.set(Math.sin(yaw), 0, Math.cos(yaw));
     _z.crossVectors(_f, _up).normalize(); _x.crossVectors(_up, _z).normalize();
@@ -581,7 +605,7 @@ function loadRope() {
   try {
     const s = JSON.parse(localStorage.getItem(ROPE_KEY) || 'null');
     if (!s || AUTO || s.fallen || !(s.lv >= 1 && s.lv <= LV_MAX) || !(s.left >= 1 && s.left <= STRANDS)) return false;
-    newPlush({ lv: s.lv, hx: Math.max(-HOOK_RANGE.x, Math.min(HOOK_RANGE.x, +s.hx || 0)), hz: Math.max(HOOK_RANGE.z0, Math.min(HOOK_RANGE.z1, +s.hz || 0)), left: s.left, cut: Array.isArray(s.cut) ? s.cut.map(v => v ? 1 : 0) : [0, 0, 0], sCut: +s.sCut || undefined });
+    newPlush({ lv: s.lv, hx: +s.hx || 0, hz: +s.hz || 0, left: s.left, cut: Array.isArray(s.cut) ? s.cut.map(v => v ? 1 : 0) : [0, 0, 0] });
     return true;
   } catch (e) { return false; }
 }
@@ -651,15 +675,15 @@ function snipDone() {                                 // 칼날이 다 닫힌 �
   const res = game.last;
   if (res.kind === 'cut') {
     const free = [0, 1, 2].filter(j => !P.cut[j]); const j = free[0];
-    P.cut[j] = 1; P.left--; P.sCut = HOOK_Y - SY;
+    P.cut[j] = 1; P.left--;
     sfx.cut(); vib(40);
     if (P.left <= 0) { onWin(); return; }
-    P.L += SLIP; P.p.y -= SLIP;                        // 한 가닥 끊기면 줄이 살짝 늘어나 인형이 툭 내려감
+    P.L += SLIP; P.p.y -= SLIP;                        // 한 가닥 끊기면 남은 가닥이 살짝 늘어나 인형이 툭 내려감
     setGuide(`싹둑! 한 가닥 끊었어요 · 남은 줄 ${P.left}가닥`); game.misses = 0; toastOnce = false;
   } else {
     if (res.kind === 'tip' || res.kind === 'deep') {   // 닫히는 칼날에 밀려 줄이 바깥쪽으로 미끄러짐 → 흔들림
       const push = res.kind === 'tip' ? Math.min(.02, SC.BL - res.u + .004) : .006;
-      P.p.z += push / res.k;
+      P.D.z += push;                                 // 팽팽한 줄이 앞으로 퉁 밀렸다가 돌아옴
     }
     game.misses++; sfx.miss();
     const cm = x => (Math.round(Math.abs(x) * 1000) / 10).toFixed(1);
@@ -698,7 +722,7 @@ function stepGame(dt) {
     if (game.phase === 'fwd' && game.holdB) {
       S.z = Math.min(ZMAX, S.z + SC.vz * dt);
       if (Math.floor(fx.t * 8) !== game.mt) { game.mt = Math.floor(fx.t * 8); sfx.motor(); }
-      if (S.z >= ZMAX) { game.holdB = false; snip(); }  // 끝까지 가면 저절로 싹둑
+      if (S.z >= ZMAX || Math.hypot(P.D.x, P.D.z) > STR.max * .85) { game.holdB = false; snip(); }  // 끝까지 가거나 줄을 너무 세게 밀면 저절로 싹둑
     }
   } else if (p === 'snip') {
     snipT += dt;
@@ -968,7 +992,7 @@ function loop(now) {
     if (game.phase === 'right' || game.phase === 'back') setGuideTimer();
     music.update(fx.win > 0 || slow.on || p === 'snip' ? 'off' : p !== 'idle' && p !== 'ret' && p !== 'won' ? 'tense' : now - game.endAt < 2500 ? 'off' : 'fun', (p === 'right' || p === 'back') && game.time <= 5);
     // 발열 줄이기: 기다리는 중 4초 넘게 안 만지고 줄도 멈춰 있으면 30번/초, 30초 넘으면 20번/초만 그림
-    const still = !P || P.fallen || P.p.distanceTo(P.q) < 2e-5;
+    const still = !P || P.fallen || (P.p.distanceTo(P.q) < 2e-5 && Math.abs(P.D.x - P.Dq.x) + Math.abs(P.D.z - P.Dq.z) < 2e-6);
     const calm = !AUTO && p === 'idle' && still && fx.win <= 0 && !modalOpen() && Math.abs(view.goal - view.t) < .01 ? now - lastInput : 0;
     const gap = calm > 30000 ? 48 : calm > 4000 ? 30 : 0;
     if (AUTO ? (++frameN % 8 === 0 && !QS.has('nr')) : now - lastDraw >= gap) { render(); lastDraw = now; }
@@ -985,7 +1009,7 @@ function setGuideTimer() {
 refillCoins(); updateHud(); applyQuality();
 if (!loadRope()) newPlush(QS.has('hx') ? { hx: +QS.get('hx'), hz: +(QS.get('hz') || 0), lv: +(QS.get('lv') || 0) || undefined, left: +(QS.get('left') || 0) || undefined } : {});
 updateRopeInfo(); setButtons(); placeScissors();
-dinoReady.then(() => { if (P && !P.fallen) { P.p.copy(P.H).y -= P.L; P.q.copy(P.p); } });
+dinoReady.then(() => { if (P && !P.fallen) { P.p.copy(P.C).y -= P.L; P.q.copy(P.p); } });
 updateCamera(); render();
 window.__cut = { act, S, SC, ZONE_A, ZONE_B, P: () => P, ropeAt: () => { ropeAt(_r); return { x: _r.x, z: _r.z }; }, evaluate, aim: (x, u) => { game.auto = { x, u }; }, slow, zoom, finishWin, resetPlush, newPlush,
   game, insertCoin, pressRight, pressBack, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin };
