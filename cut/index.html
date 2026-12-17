@@ -2,6 +2,27 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
+<script>
+// 같은 주소로 열어도 늘 최신판: GitHub Pages는 파일을 폰에 10분 저장해 두고 그대로 씀 → 열 때 이 페이지를 서버에 다시 물어봐서
+// 바뀌었으면 (저장된 것 ≠ 서버 것) 이 페이지가 쓰는 파일들까지 새로 받아 두고 한 번만 다시 엶. 시험(?auto)·파일로 열 때는 안 함.
+(function () {
+  if (!window.fetch || !window.sessionStorage || location.protocol === 'file:' || /[?&]auto\b/.test(location.search)) return;
+  var url = location.href.split('#')[0], key = 'fresh:' + location.pathname;
+  fetch(url, { cache: 'force-cache' }).then(function (r) { return r.text(); }).then(function (had) {
+    return fetch(url, { cache: 'no-cache' }).then(function (r) { return r.ok ? r.text() : had; }).then(function (now) {
+      if (had === now) { sessionStorage.removeItem(key); return; }
+      if (sessionStorage.getItem(key)) return;          // 다시 열어도 다르면 한 번으로 끝 (계속 다시 열리지 않게)
+      sessionStorage.setItem(key, '1');
+      var go = function () {
+        var res = performance.getEntriesByType('resource').map(function (e) { return e.name; })
+          .filter(function (u) { return u.indexOf(location.origin) === 0 && /\.(m?js|json|css)(\?|$)/.test(u); });
+        Promise.all(res.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); })).then(function () { location.reload(); });
+      };
+      if (document.readyState === 'complete') go(); else addEventListener('load', go);
+    });
+  }).catch(function () {});
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#07050c">
 <title>싹둑! 줄 자르기</title>
