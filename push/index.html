@@ -217,7 +217,13 @@ const PRIZES = {
   keyring: DINOS.slice(1).map(d => ({ name: d.name + ' 키링', rare: d.rare })),
 };
 const KINDS = ['car', 'robot', 'keyring'], KIND_NAME = { car: '미니카', robot: '로봇', keyring: '공룡 키링' };
+// 기계 안에 종류마다 적어도 하나씩은 있게 (사용자 2026-12-17: 하나도 없는 종류는 못 뽑음) → 빠진 종류부터 넣음
+function missingPrizes(kind) {
+  const have = new Set(boxes.filter(B => !B.won && B.kind === kind).map(B => B.prize));
+  return PRIZES[kind].map((_, i) => i).filter(i => !have.has(i));
+}
 function pickPrize(kind) {
+  const miss = missingPrizes(kind); if (miss.length) return miss[Math.floor(Math.random() * miss.length)];
   const L = PRIZES[kind]; let sum = 0; for (const p of L) sum += p.rare;
   let r = Math.random() * sum; for (let i = 0; i < L.length; i++) { r -= L[i].rare; if (r <= 0) return i; }
   return 0;
@@ -735,13 +741,20 @@ const dinoReady = prepareDinos(!AUTO).catch(() => {}).then(() => { dinosReady = 
 function syncBox(B) { B.g.position.copy(B.body.position); B.g.quaternion.copy(B.body.quaternion); }
 function removeBox(B) { world.removeBody(B.body); scene.remove(B.g); const i = boxes.indexOf(B); if (i >= 0) boxes.splice(i, 1); }
 // 빈 자리 채우기 (선반 위 그 자리 근처에 상품이 없으면)
+function slotTaken(s, k) {
+  const x = slotX(s, k), y = SHELF.y[s], half = PACKS[SHELF_KIND[s]].pitch * .6;
+  return boxes.some(B => !B.won && Math.abs(B.body.position.x - x) < half && B.body.position.y > y && B.body.position.y < y + .2);
+}
 function restock(all) {
   let n = 0;
-  for (let s = 0; s < SHELF.y.length; s++) for (let k = 0; k < colsOf(s); k++) {
-    const x = slotX(s, k), y = SHELF.y[s], half = PACKS[SHELF_KIND[s]].pitch * .6;
-    const taken = boxes.some(B => !B.won && Math.abs(B.body.position.x - x) < half && B.body.position.y > y && B.body.position.y < y + .2);
-    if (!taken && (all || Math.random() < .9)) { makePack(s, k); n++; }
-  }
+  for (let s = 0; s < SHELF.y.length; s++) for (let k = 0; k < colsOf(s); k++)
+    if (!slotTaken(s, k) && (all || Math.random() < .9)) { makePack(s, k); n++; }
+  return n;
+}
+function fillMissing() {                              // 뽑혀서 빠진 종류가 있으면 그 상품 층 빈칸에 빠진 수만큼만 바로 채움
+  let n = 0; const need = {}; for (const kind of KINDS) need[kind] = missingPrizes(kind).length;
+  for (let s = 0; s < SHELF.y.length; s++) for (let k = 0; k < colsOf(s); k++)
+    if (need[SHELF_KIND[s]] > 0 && !slotTaken(s, k)) { makePack(s, k); need[SHELF_KIND[s]]--; n++; }
   return n;
 }
 // 밀려서 걸리거나 눕거나 돌아간 상품은 그 자리에 그대로 둠 (다음 판에 다시 밀 수 있게).
@@ -911,7 +924,7 @@ function endRound() {
 }
 function afterRound() {
   if (game.state !== 'idle' || modal.classList.contains('show')) return;   // 벌써 다음 판이면 정리는 다음에
-  const a = tidy(), b = onShelf() < 17 ? restock(false) : 0;
+  const a = tidy(), b = (onShelf() < 17 ? restock(false) : 0) + fillMissing();
   if (a || b) toast(a && b ? `막대가 닿지 않는 상품 ${a}개를 앞으로 옮기고 ${b}개를 새로 채웠어요` : a ? `막대가 닿지 않는 상품 ${a}개를 앞으로 옮겼어요` : `상품 ${b}개를 새로 채웠어요`);
   setButtons();
 }
@@ -1241,7 +1254,7 @@ restock(true);
 for (let i = 0; i < 90; i++) world.step(FIX);     // 상자 자리 잡기
 for (const B of boxes) syncBox(B);
 updateMech(); updateCamera(); render();
-window.__push = { music, itemModel, game, boxes, world, rod, insertCoin, pressUp, pressRight, SHELF, PACKS, SHELF_KIND, ROD, X0, Y0, X1, Y1, slotX, colsOf, book, pendingWins, restock, tidy, makePack, removeBox, itemIcon, orbit, view, act, camera, renderer, render, updateCamera, MOVE_UP, MOVE_R, showWins };
+window.__push = { afterRound, fillMissing, missingPrizes, music, itemModel, game, boxes, world, rod, insertCoin, pressUp, pressRight, SHELF, PACKS, SHELF_KIND, ROD, X0, Y0, X1, Y1, slotX, colsOf, book, pendingWins, restock, tidy, makePack, removeBox, itemIcon, orbit, view, act, camera, renderer, render, updateCamera, MOVE_UP, MOVE_R, showWins };
 raf(loop);
 </script>
 </body>

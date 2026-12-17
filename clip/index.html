@@ -582,9 +582,17 @@ function updateHud() {
   $('got').textContent = Object.values(book).reduce((a, b) => a + b, 0);
 }
 setInterval(() => { refillCoins(); updateHud(); }, 1000);
-function stockRing(all) {                             // 빈 집게에 인형 걸기 (보이는 데서)
+// 공룡 7종이 적어도 한 마리씩은 늘 걸려 있게 (사용자 2026-12-17: 하나도 없는 종류는 못 뽑음) → 빈 집게엔 빠진 종류부터
+function missingKinds() {
+  const have = new Set(clips.filter(C => C.P).map(C => C.P.lv)), out = [];
+  for (let i = 1; i <= LV_MAX; i++) if (!have.has(i)) out.push(i); return out;
+}
+function stockRing(all, only) {                       // 빈 집게에 인형 걸기 (보이는 데서). only = 이만큼만
   let n = 0;
-  for (const C of clips) if (!C.P && (all || true)) { hangPlush(C, randomLv(), randomSize()); n++; }
+  for (const C of clips.filter(C => !C.P).sort(() => Math.random() - .5)) {
+    if (only != null && n >= only) break;
+    const miss = missingKinds(); hangPlush(C, miss.length ? miss[Math.floor(Math.random() * miss.length)] : randomLv(), randomSize()); n++;
+  }
   saveRing(); return n;
 }
 function loadRing() {
@@ -656,7 +664,9 @@ function landed() {                                   // 인형이 구멍에 쏙
 }
 function tidy() {                                     // 남은 인형이 적으면 직원이 빈 집게를 채움 (보이게, 알림)
   const left = clips.filter(C => C.P).length;
+  const miss = missingKinds();
   if (left < STOCK_MIN) { const n = stockRing(); if (n) toast(`직원이 빈 집게에 인형 ${n}개를 걸었어요`); }
+  else if (miss.length) { const n = stockRing(false, miss.length); if (n) toast(`직원이 빈 집게에 ${miss.map(l => DINOS[l].name).join('·')} 인형을 걸었어요`); }   // 뽑혀서 빠진 종류는 바로 다시
 }
 const PERIOD = Math.PI * 2 / Math.abs(OMEGA);
 function stepGame(dt) {
@@ -869,13 +879,14 @@ function loop(now) {
 // ================= 시작 =================
 refillCoins(); updateHud(); setButtons(); applyQuality();
 if (!loadRing() || !clips.some(C => C.P)) stockRing(true);
+else if (missingKinds().length) stockRing(false, missingKinds().length);   // 저장된 집게에 빠진 종류가 있으면 빈 집게에 걸어 둠
 ring.rotation.y = -ringAngle; ring.updateMatrixWorld(true);
 for (const C of clips) if (C.P) { jawPoint(C, _a); C.P.p.copy(_a).y -= .15; C.P.q.copy(C.P.p); }
 dinoReady.then(() => { for (const C of clips) if (C.P && C.P.mesh) { jawPoint(C, _a); C.P.p.copy(_a).y -= C.P.L; C.P.q.copy(C.P.p); } });
 updateCamera(); render();
 // 시험용: 지금부터 집게 i 가 누르개 아래 '어긋남 d(m)' 자리에 올 때 닿도록 누르기까지 남은 시간(초)
 const timeToPress = (i, d = 0) => { const C = clips[i]; let t = (wrap(C.a + ringAngle - PRESS_A) - d / RP) / -OMEGA - PRESS.down; t %= PERIOD; if (t < 0) t += PERIOD; return t; };
-window.__clip = { slow, resetPlushes, zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
+window.__clip = { tidy, missingKinds, slow, resetPlushes, zoom, press, finishWin, aim: (i, d = 0) => { game.aim = { i, d }; }, drop: () => falling, game, clips, insertCoin, pressNow, nearestClip, timeToPress, orbit, view, camera, renderer, render, updateCamera, book, music, pending: () => pendingWin, ringAngle: () => ringAngle };
 raf(loop);
 </script>
 </body>
