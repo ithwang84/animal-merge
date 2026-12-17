@@ -185,12 +185,11 @@ const STRANDS = 3, SLIP = .004;                      // 줄 가닥 수, 한 가�
 const STRAND_COL = [0xff8fc8, 0x7fe8c8, 0xffe08a];   // 가닥 색 (어느 가닥이 끊겼는지 보이게)
 const PLUSH_S = 1.0;                                 // 큰 인형 배율
 // 가위: 칼날 길이, 벌린 반각, 나사(뿌리) 막이 — 줄 가운데가 나사 가운데에서 이보다 가까이 못 옴, 잘리는 구간 폭, 줄 반지름, 칼날 두께, 빠르기들
-const SC = { BL: .095, open: .4, guard: .016, cutW: .008, rr: .003, bt: .002, jw: .013, vx: .1, vz: .09, ret: .45, closeT: .1, holdT: .3 };   // jw: 집게날 폭
+const SC = { BL: .095, open: .3, guard: .016, cutW: .008, rr: .003, bt: .002, jw: .022, vx: .1, vz: .09, ret: .45, closeT: .1, holdT: .3 };   // jw: 집게날 폭
 const ZONE_A = SC.guard + .002, ZONE_B = ZONE_A + SC.cutW;   // 나사에서 이 거리 사이에 줄이 있으면 싹둑 (날에 은색 면도날 칸으로 보임)
 const CAB = { w: IW + .06, d: ID + .06 };            // 통 바깥 반폭·반깊이 (천장 모서리)
 const RAIL_Z = -ID + .035;                           // 천장 뒤쪽 X 레일 (십자 슬라이드)
-const FACE = .013;                                   // 가위 상자 앞면 = 나사보다 1.3cm 앞 (줄이 여기 닿으면 더 못 들어감 = 막이)
-const CASE = { w: .085, d: .075, h: .07, bot: .016 };   // 가위 상자 (이발 가위 한 자루가 상자를 관통: 앞은 날, 뒤는 손잡이 고리)
+const CASE = { w: .05, d: .11, h: .036, bot: -.004, front: .012 };   // 커터 몸통: 긴 상자, 앞 끝 = 나사보다 1.2cm 앞 (줄이 여기 닿으면 더 못 들어감)
 const HOME = { x: -.27, z: -.2 };                    // 가위 나사 처음 자리 (뒤 왼쪽 — 뒤에서 앞으로 나옴)
 const XMAX = .27, ZMAX = ID - .02 - SC.BL;
 const HOOK_XR = .13;                                 // 새 인형을 거는 고리의 옆 범위 (파이프 위 자리는 보이게 매번 다름)
@@ -320,75 +319,66 @@ const BXG = (w, h, d) => new THREE.BoxGeometry(w, h, d), CYL = (a, b, h, n = 24)
   add(BXG(IW * 2 - .02, .006, .03), paintDark, 0, TOP_Y - .01, RAIL_Z);
 })();
 
-// ================= 가위 =================
-// 바버컷식: 천장 십자 슬라이드(뒤쪽 X 레일 → 앞뒤로 늘어나는 Y 팔) → 회색 기둥 → 스티커 붙은 가위 상자.
-// 이발 가위 한 자루가 상자 아래쪽을 앞뒤로 관통 — 앞(+z, 손님 쪽)으로 날, 뒤로 빨간 손가락 고리. 가위 반쪽마다 날·손잡이가 한 몸이라 같이 벌어지고 오므라듦.
-// 나사(S)는 상자 안. 판정 선(날 안쪽 모서리)은 나사를 지남. 아래 날 뿌리에 면도날(은색 칸), 위 날엔 누름 고무(빨강) = 잘리는 구간.
+// ================= 가위 (커터) =================
+// 실제 바버컷 커터처럼: 천장 십자 슬라이드 → 회색 기둥 → 긴 흰 몸통 → 몸통 앞 아래에서 납작한 판 두 장이 부리처럼 나옴.
+// 위 판 = 누름판, 아래 판 = 칼날판(바깥 테두리가 솟음). 두 판이 나사(S)를 축으로 벌어졌다 오므라들며 줄을 자름.
+// 판 위 빨간 삼각형이 잘리는 자리를 가리킴, 아래 판 안쪽 모서리에 면도날(은색), 위 판엔 누름 고무 = 잘리는 구간 (나사에서 ZONE_A~B).
 const S = { x: HOME.x, z: HOME.z, ang: SC.open, close: 0, hit: true };
 const scis = new THREE.Group(); scene.add(scis);
 const blades = [];
-const CASE_Z = FACE - CASE.d / 2, CASE_TOP = -CASE.bot + CASE.h, POST_TOP = TOP_Y - .055;   // 상자 가운데 z·윗면 y (나사 기준), 기둥 위 끝 (월드 y)
+const CASE_Z = CASE.front - CASE.d / 2, CASE_TOP = -CASE.bot + CASE.h, POST_TOP = TOP_Y - .055;   // 몸통 가운데 z·윗면 y (나사 기준), 기둥 위 끝 (월드 y)
 {
-  const bladeGeo = (() => {                          // 이발 가위 날: 안쪽 모서리 곧고(x=0, 나사를 지남), 등은 살짝 볼록, 끝은 뾰족
-    const L = SC.BL, sh = new THREE.Shape();
-    sh.moveTo(0, -.03); sh.lineTo(.01, -.03); sh.lineTo(.0115, 0); sh.quadraticCurveTo(.0125, L * .5, .005, L * .93); sh.lineTo(0, L); sh.lineTo(0, -.03);
-    const g = new THREE.ExtrudeGeometry(sh, { depth: .0032, bevelEnabled: true, bevelThickness: .0005, bevelSize: .0005, bevelSegments: 1, curveSegments: 8 });
-    g.rotateX(Math.PI / 2); g.translate(0, .0016, 0); return g;
-  })();
-  const steel = new THREE.MeshStandardMaterial({ color: 0xdfe6ee, metalness: .85, roughness: .2, emissive: 0x1c2630, emissiveIntensity: .35 });
+  const T = .003, L = SC.BL, zl = ZONE_B - ZONE_A, zc = (ZONE_A + ZONE_B) / 2;
+  const plateGeo = w => {                             // 납작한 판: 안쪽 모서리 x=0 (나사를 지남), 앞 바깥 모서리만 둥글게
+    const sh = new THREE.Shape(); sh.moveTo(0, -.012); sh.lineTo(w, -.012); sh.lineTo(w, L - .01); sh.quadraticCurveTo(w, L, w - .01, L); sh.lineTo(0, L); sh.lineTo(0, -.012);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: true, bevelThickness: .0005, bevelSize: .0005, bevelSegments: 1, curveSegments: 8 });
+    g.rotateX(Math.PI / 2); g.translate(0, T / 2, 0); return g;
+  };
+  const triGeo = (() => { const sh = new THREE.Shape(); sh.moveTo(.0045, -zc); sh.lineTo(.0165, -zc - .0065); sh.lineTo(.0165, -zc + .0065); sh.lineTo(.0045, -zc); const g = new THREE.ShapeGeometry(sh); g.rotateX(-Math.PI / 2); return g; })();
+  const plateM = new THREE.MeshStandardMaterial({ color: 0xe4e9ee, metalness: .55, roughness: .3, emissive: 0x20282f, emissiveIntensity: .3 });
+  const edgeM = new THREE.MeshStandardMaterial({ color: 0xc9d1d9, metalness: .7, roughness: .25 });
   const razorMat = new THREE.MeshStandardMaterial({ color: 0xf2fdff, metalness: .9, roughness: .08, emissive: 0x7fe0ff, emissiveIntensity: .55 });
-  const padMat = std(0xff4f73, { emissive: 0xff2050, emissiveIntensity: .3, roughness: .6 });
-  const ringMat = new THREE.MeshPhysicalMaterial({ color: 0xd3203a, metalness: .15, roughness: .3, clearcoat: 1 });
-  const zl = ZONE_B - ZONE_A, zc = (ZONE_A + ZONE_B) / 2;
-  for (const s of [-1, 1]) {                         // s=+1: 아래 반쪽(면도날), s=-1: 위 반쪽(누름판)
+  const padMat = std(0x4a5059, { roughness: .7 });
+  const triM = new THREE.MeshBasicMaterial({ color: 0xe8312b, side: THREE.DoubleSide });
+  for (const s of [-1, 1]) {                         // s=+1: 아래 칼날판, s=-1: 위 누름판
     const b = new THREE.Group(); scis.add(b);
-    const y = s > 0 ? -.0019 : .0019;
-    const m = add(bladeGeo, steel, 0, y, 0, { parent: b, cast: true }); if (s < 0) m.scale.x = -1;   // 왼날은 거울
-    add(BXG(.0055, .0062, zl), s > 0 ? razorMat : padMat, s * .003, y, zc, { parent: b });          // 잘리는 칸 (날 안쪽 모서리)
-    // 손잡이: 나사에서 뒤로 곧게 (반쪽 한 몸) — 상자 뒤로 나와 손가락 고리
-    add(BXG(.0075, .0036, .075), steel, 0, y, -.065, { parent: b });
-    add(new THREE.TorusGeometry(.0145, .0042, 10, 26), ringMat, -s * .006, y, -.112, { parent: b, rx: Math.PI / 2, cast: true });
-    if (s < 0) add(new THREE.TorusGeometry(.009, .0028, 6, 14, Math.PI * .9), ringMat, .016, y, -.122, { parent: b, rx: Math.PI / 2, rz: .6 });   // 새끼손가락 걸이
+    const y = s > 0 ? -.0019 : .0019, w = s > 0 ? .024 : .021;
+    const m = add(plateGeo(w), plateM, 0, y, 0, { parent: b, cast: true }); if (s < 0) m.scale.x = -1;   // 왼쪽 판은 거울
+    if (s > 0) add(BXG(.0028, .0055, L - .02), edgeM, w - .0014, y + .0028, (L - .02) / 2 - .006, { parent: b });   // 칼날판 바깥 테두리 (솟은 턱)
+    add(BXG(.0058, .0048, zl), s > 0 ? razorMat : padMat, s * .0031, y, zc, { parent: b });                       // 면도날 / 누름 고무
+    const tri = new THREE.Mesh(triGeo, triM); tri.scale.x = s; tri.position.y = y + T / 2 + .0007; b.add(tri);      // 빨간 삼각형 (잘리는 자리 표시)
     blades.push({ s, g: b });
   }
-  // 가위 상자: 스티커 느낌 그림(직접 그림) — 옆·뒤는 민트·분홍 사선 줄무늬 스티커(흰 테두리), 앞은 어두운 판 + ✂ 로고 (날·줄이 잘 보이게)
-  const side = canvasTex(256, 220, (g, w, h) => {
-    g.fillStyle = '#e8eef4'; g.fillRect(0, 0, w, h);
-    g.save(); g.beginPath(); g.rect(14, 14, w - 28, h - 28); g.clip();
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.lineWidth = 24;
-    for (let i = -8; i < 10; i++) { g.strokeStyle = i % 2 ? '#35d8b4' : '#ff6fb0'; g.beginPath(); g.moveTo(i * 40, h + 10); g.lineTo(i * 40 + h + 20, -10); g.stroke(); }
-    g.fillStyle = 'rgba(13,26,38,.82)'; g.fillRect(14, h * .36, w - 28, h * .3);
-    g.fillStyle = '#ffd04a'; g.font = `46px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('싹둑!', w / 2, h * .515);
-    g.restore();
+  // 몸통: 흰 칠 긴 상자 + 옆에 스티커(직접 그림) + 앞면 틈
+  const side = canvasTex(320, 110, (g, w, h) => {
+    g.fillStyle = '#f3f5f7'; g.fillRect(0, 0, w, h);
+    g.lineWidth = 16; g.save(); g.beginPath(); g.rect(10, 14, w - 20, h - 28); g.clip();
+    for (let i = -6; i < 16; i++) { g.strokeStyle = i % 2 ? '#35d8b4' : '#ff6fb0'; g.beginPath(); g.moveTo(i * 28, h); g.lineTo(i * 28 + h, 0); g.stroke(); }
+    g.fillStyle = 'rgba(13,26,38,.88)'; g.fillRect(w * .3, 14, w * .4, h - 28);
+    g.fillStyle = '#ffd04a'; g.font = `40px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('싹둑', w / 2, h / 2 + 2);
+    g.restore(); g.strokeStyle = '#3a3f47'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, w - 3, h - 3);
   });
-  const front = canvasTex(256, 212, (g, w, h) => {
-    g.fillStyle = '#0d1a26'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#35f0c4'; g.lineWidth = 8; g.strokeRect(6, 6, w - 12, h - 12);
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#35f0c4'; g.font = 'bold 80px sans-serif'; g.fillText('\u2702', w / 2, h * .32);
-    g.fillStyle = '#ffffff'; g.fillRect(w * .2, h * .7, w * .6, 10); g.fillRect(w * .2, h * .78, w * .6, 4);   // 날 나오는 틈
-  });
-  const metal = new THREE.MeshStandardMaterial({ color: 0xb7bfc8, metalness: .75, roughness: .35 });
+  const front = canvasTex(128, 96, (g, w, h) => { g.fillStyle = '#eef1f4'; g.fillRect(0, 0, w, h); g.fillStyle = '#2a2f36'; g.fillRect(8, h * .78, w - 16, 8); g.strokeStyle = '#3a3f47'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, w - 3, h - 3); });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf0f2f5, metalness: .2, roughness: .38 });
   const sideM = std(0xffffff, { map: side, roughness: .35, emissive: 0xffffff, emissiveMap: side, emissiveIntensity: .12 });
-  const frontM = std(0xffffff, { map: front, roughness: .5, emissive: 0xffffff, emissiveMap: front, emissiveIntensity: .4 });
-  const caseM = new THREE.Mesh(BXG(CASE.w, CASE.h, CASE.d), [sideM, sideM, metal, metal, frontM, sideM]);
+  const frontM = std(0xffffff, { map: front, roughness: .38 });
+  const caseM = new THREE.Mesh(BXG(CASE.w, CASE.h, CASE.d), [sideM, sideM, white, white, frontM, white]);
   caseM.position.set(0, -CASE.bot + CASE.h / 2, CASE_Z); caseM.castShadow = caseM.receiveShadow = true; scis.add(caseM);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(CYL(.0028, .0028, .002, 10), chromeMat, sx * (CASE.w / 2 - .008), CASE_TOP + .001, CASE_Z + sz * (CASE.d / 2 - .008), { parent: scis });   // 윗면 나사 4개
-  add(BXG(CASE.w + .003, .004, CASE.d + .003), metal, 0, -CASE.bot, CASE_Z, { parent: scis });       // 바닥 덮개
+  for (const sz of [-1, 1]) add(CYL(.0024, .0024, .002, 10), chromeMat, 0, CASE_TOP + .001, CASE_Z + sz * (CASE.d / 2 - .01), { parent: scis });
   // 회색 각기둥 + Y 수레 + 꼬인 흰 전선
   const postL = POST_TOP - (SY + CASE_TOP), postM = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: .6, roughness: .38 });
-  add(BXG(.02, postL, .02), postM, 0, CASE_TOP + postL / 2, CASE_Z, { parent: scis });
-  add(BXG(.044, .024, .05), paintDark, 0, POST_TOP - SY + .006, CASE_Z, { parent: scis });
-  class Coil extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { const a = t * Math.PI * 2 * 22; return o.set(Math.cos(a) * .0065, t * postL, Math.sin(a) * .0065); } }
-  add(new THREE.TubeGeometry(new Coil(), 420, .0017, 5, false), std(0xf2f2ee, { roughness: .5 }), .028, CASE_TOP, CASE_Z + .012, { parent: scis });
+  add(BXG(.018, postL, .018), postM, 0, CASE_TOP + postL / 2, CASE_Z - .015, { parent: scis });
+  add(BXG(.044, .024, .05), paintDark, 0, POST_TOP - SY + .006, CASE_Z - .015, { parent: scis });
+  class Coil extends THREE.Curve { getPoint(t, o = new THREE.Vector3()) { const a = t * Math.PI * 2 * 22; return o.set(Math.cos(a) * .006, t * postL, Math.sin(a) * .006); } }
+  add(new THREE.TubeGeometry(new Coil(), 420, .0016, 5, false), std(0xf2f2ee, { roughness: .5 }), .022, CASE_TOP, CASE_Z - .03, { parent: scis });
 }
 const xCar = add(BXG(.07, .03, .05), paintDark, 0, TOP_Y - .032, RAIL_Z);   // X 수레 (레일을 따라 옆으로)
 const boom = add(BXG(.018, .012, 1), chromeMat, 0, TOP_Y - .045, 0);        // Y 팔 (X 수레 → 가위 기둥, 앞뒤로 늘어남)
 function placeScissors() {
   scis.position.set(S.x, SY, S.z);
-  for (const B of blades) B.g.rotation.y = B.s * S.ang;   // 오른날(+): +z 에서 +x 쪽으로 벌어짐 (손잡이는 반대로)
+  for (const B of blades) B.g.rotation.y = B.s * S.ang;   // 오른쪽 판(+): +z 에서 +x 쪽으로 벌어짐
   xCar.position.x = S.x;
-  const z0 = RAIL_Z, z1 = S.z + CASE_Z + .026, len = Math.max(.01, z1 - z0);
+  const z0 = RAIL_Z, z1 = S.z + CASE_Z - .015 + .026, len = Math.max(.01, z1 - z0);
   boom.position.set(S.x, TOP_Y - .045, z0 + len / 2); boom.scale.z = len;
 }
 
@@ -441,7 +431,7 @@ function collide() {
   ropeAt(_r);
   let rx = _r.x - S.x, rz = _r.z - S.z; const ox = rx, oz = rz;
   for (let pass = 0; pass < 2; pass++) {
-    if (rz < SC.guard && rz > SC.guard - CASE.d && Math.abs(rx) < CASE.w / 2 + SC.rr) rz = SC.guard;   // 상자 앞면(평평) — 눌린 줄이 옆으로 안 미끄러짐
+    if (rz < SC.guard && rz > SC.guard - CASE.d && Math.abs(rx) < CASE.w / 2 + SC.rr) rz = SC.guard;   // 몸통 앞 끝(평평한 막이) — 눌린 줄이 옆으로 안 미끄러짐
     for (const s of [-1, 1]) {                       // 날 = 날 가운데 선을 따라 둥근 막대 (안쪽 모서리는 나사를 지나는 선)
       const dx = s * Math.sin(S.ang), dz = Math.cos(S.ang), ox = s * Math.cos(S.ang) * SC.jw / 2, oz = -Math.sin(S.ang) * SC.jw / 2;
       const t = Math.max(0, Math.min(SC.BL - SC.jw / 2, (rx - ox) * dx + (rz - oz) * dz)), cx = ox + dx * t, cz = oz + dz * t;
@@ -693,7 +683,7 @@ function snipDone() {                                 // 칼날이 다 닫힌 �
   saveRope(); updateRopeInfo();
 }
 let toastOnce = false;
-const TIPS = ['화면을 끌어 옆에서 보면 깊이를 맞추기 쉬워요', '바닥 격자에 비친 가위·줄 그림자를 비교해 봐요', '줄이 흔들리면 멈출 때까지 기다렸다 코인을 넣어도 돼요', '날 뿌리의 은색 면도날 칸에 줄이 왔을 때 떼요'];
+const TIPS = ['화면을 끌어 옆에서 보면 깊이를 맞추기 쉬워요', '바닥 격자에 비친 가위·줄 그림자를 비교해 봐요', '줄이 흔들리면 멈출 때까지 기다렸다 코인을 넣어도 돼요', '판 위 빨간 삼각형(은색 면도날) 자리에 줄이 왔을 때 떼요'];
 // 슬로모션: 마지막 가닥이 끊기는 순간부터 인형이 구덩이에 닿을 때까지
 const SLOW_K = .25, slow = { on: false, k: 1, P: null, until: 0 };
 function onWin() {
