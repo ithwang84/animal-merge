@@ -260,7 +260,7 @@ const acrylMat = new THREE.MeshPhysicalMaterial({ color: 0xeef6ff, metalness: 0,
 const neonP = new THREE.MeshBasicMaterial({ color: hdr(0xff6fb0, 1.7) }), neonY = new THREE.MeshBasicMaterial({ color: hdr(0xffd84a, 1.5) });
 const neonG = new THREE.MeshBasicMaterial({ color: hdr(0x5dff8f, 1.7) }), neonR = new THREE.MeshBasicMaterial({ color: hdr(0xff4b4b, 1.4) }), neonB = new THREE.MeshBasicMaterial({ color: hdr(0x5ab8ff, 1.6) });
 const darkIn = std(0x030406, { roughness: 1, envMapIntensity: 0, side: THREE.BackSide });   // 안쪽 면만 그림 → 위에서 보면 뚫린 구멍처럼 보임
-const fx = { bulbs: null, bulbPos: [], leds: [], win: 0, t: 0, flash: 0, pushArt: null, marker: null, beam: null, cart: null, cartCoin: null, tray: null, trayN: 0, bigCoin: null };
+const fx = { bulbs: null, bulbPos: [], leds: [], win: 0, t: 0, flash: 0, pushArt: null, beam: null, cart: null, cartCoin: null, tray: null, trayN: 0, bigCoin: null };
 const add = (geo, mat, x, y, z, o = {}) => {
   const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
   if (o.rx) m.rotation.x = o.rx; if (o.ry) m.rotation.y = o.ry; if (o.rz) m.rotation.z = o.rz;
@@ -513,10 +513,9 @@ function buildChute() {                              // 미끄럼틀: 위쪽 쇠
   const arrow = new THREE.Mesh(new THREE.ConeGeometry(.007, .012, 3), neonY); arrow.rotation.x = Math.PI; arrow.position.set(0, -.012, R + .012); cart.add(arrow); fx.arrow = arrow;
   fx.cartCoin = new THREE.Mesh(coinGeo, coinMats); fx.cartCoin.position.set(0, .0, 0); cart.add(fx.cartCoin);
   scene.add(cart); fx.cart = cart;
-  fx.marker = new THREE.Group();                     // 떨어질 자리: 노란 고리 + 옅은 원판
-  const mk = (geo, op) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: hdr(0xffe066, 1.8), transparent: true, opacity: op, depthWrite: false, depthTest: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; m.renderOrder = 3; fx.marker.add(m); return m; };
-  mk(new THREE.RingGeometry(R * .82, R * 1.18, 40), .95); mk(new THREE.CircleGeometry(R * .82, 40), .22);
-  scene.add(fx.marker);
+  // 떨어질 자리 안내선: 수레에서 아래로 동전이 닿을 곳까지 (고리는 사용자 요청으로 지움 2026-12-18)
+  fx.beam = new THREE.Mesh(CYL(.002, .002, 1, 8), new THREE.MeshBasicMaterial({ color: hdr(0xffe066, 1.5), transparent: true, opacity: .6, depthWrite: false }));
+  scene.add(fx.beam);
 }
 
 // ================= 동전 그림 (한꺼번에 그림) =================
@@ -987,9 +986,8 @@ function animateFx(dt) {
   fx.cartCoin.visible = ready && coins > 0 && chute.cool <= 0;
   _ray.origin.x = chute.x; _ray.origin.y = CH_Y - .012; _ray.origin.z = CH_Z;
   const hit = world.castRay(_ray, .3, true), hy = hit ? CH_Y - .012 - hit.timeOfImpact : PU;
-  fx.marker.position.set(chute.x, hy + .0015, CH_Z);
-  fx.marker.scale.setScalar(1 + Math.sin(fx.t * 7) * .08);
-  fx.marker.visible = ready;                         // (수레 → 고리 안내선은 사용자 요청으로 지움 2026-12-18)
+  const len = Math.max(.005, CH_Y - .012 - hy); fx.beam.scale.y = len; fx.beam.position.set(chute.x, hy + len / 2, CH_Z);
+  fx.beam.visible = ready;
 }
 
 // ================= 루프 =================
