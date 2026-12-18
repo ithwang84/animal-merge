@@ -517,8 +517,6 @@ function buildChute() {                              // 미끄럼틀: 위쪽 쇠
   const mk = (geo, op) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: hdr(0xffe066, 1.8), transparent: true, opacity: op, depthWrite: false, depthTest: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; m.renderOrder = 3; fx.marker.add(m); return m; };
   mk(new THREE.RingGeometry(R * .82, R * 1.18, 40), .95); mk(new THREE.CircleGeometry(R * .82, 40), .22);
   scene.add(fx.marker);
-  fx.beam = new THREE.Mesh(CYL(.002, .002, 1, 8), new THREE.MeshBasicMaterial({ color: hdr(0xffe066, 1.5), transparent: true, opacity: .6, depthWrite: false }));
-  scene.add(fx.beam);
 }
 
 // ================= 동전 그림 (한꺼번에 그림) =================
@@ -991,8 +989,7 @@ function animateFx(dt) {
   const hit = world.castRay(_ray, .3, true), hy = hit ? CH_Y - .012 - hit.timeOfImpact : PU;
   fx.marker.position.set(chute.x, hy + .0015, CH_Z);
   fx.marker.scale.setScalar(1 + Math.sin(fx.t * 7) * .08);
-  const len = Math.max(.005, CH_Y - .012 - hy); fx.beam.scale.y = len; fx.beam.position.set(chute.x, hy + len / 2, CH_Z);
-  fx.beam.visible = fx.marker.visible = ready;
+  fx.marker.visible = ready;                         // (수레 → 고리 안내선은 사용자 요청으로 지움 2026-12-18)
 }
 
 // ================= 루프 =================
