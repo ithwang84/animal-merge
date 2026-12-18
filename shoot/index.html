@@ -219,6 +219,7 @@
 //  오발 방지 4가지: ① 손가락 위 오프셋/트랙패드 조준(시야 안 가림) ② 떼기 직전 ~35ms 좌표 안정화(리프트 떨림 제거)
 //  ③ 아래 취소 구역 & 짧은 스침 무시 ④ 장전 중엔 카메라 회전 잠금 + pointercancel/두 손가락 안전 취소.
 //  공정 규칙: 숨은 확률 0%, 실제 중력·충돌 물리, 넘어간 카드는 다음 판에도 그대로 유지, 공룡 7종 늘 전부 진열, 기다림 없음.
+//  난이도(2026-12-19 조금 올림): 코르크 가운데가 카드 면 안이어야 넘어감(가장자리 스침은 휘청만), 호흡 흔들림 1.3배.
 import * as THREE from 'three';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from '../claw/arcade.js';
 import { DINOS, dinoIcon, prepareDinos, dinoGeo, dinoMaterial } from '../claw/dinos.js';
@@ -234,6 +235,8 @@ const AMMO_MAX = 8;                     // 실기 판타지 반반(200엔 8발) 
 const CARDS_PER = 6;                    // 선반마다 무지개 표적 카드 6장
 const COLS = 3, ROWS = 3;               // 3줄 × 3단 = 9선반 (7종 전부 + 2칸 추가)
 const FIRE_CD = .26;                    // 연발 최소 간격 (초)
+const SWAY_K = 1.3;                     // 호흡 흔들림 크기 (2026-12-19 1.0 → 1.3, 조금 더 어렵게)
+// 카드 판정: 코르크 '가운데'가 카드 면 안에 들어와야 넘어감. 가장자리·틈을 스치면 카드가 흔들리기만 하고 서 있음(눈에 보임).
 const ALL_KINDS = [1, 2, 3, 4, 5, 6, 7];
 
 // ================= 크기 (m) =================
@@ -505,7 +508,7 @@ function buildCabinet() {
         const cg = new THREE.Group(); cg.position.set(cx, -.042, .042); g.add(cg);
         const cm = new THREE.Mesh(BXG(CARD_W, CARD_H, CARD_D), [cardBackMat, cardBackMat, cardBackMat, cardBackMat, cardMats[k], cardBackMat]);
         cm.position.set(0, CARD_H / 2, 0); cm.castShadow = true; cg.add(cm);
-        cards.push({ k, cx, cg, down: false, ang: 0, angV: 0 });
+        cards.push({ k, cx, cg, down: false, ang: 0, angV: 0, wob: 0, wobV: 0 });
       }
       shelves.push({ idx: idx++, col: c, row: r, x, baseY, y: baseY, g, trayG, shield, shieldMat, cards, dino: null, lv: 1, tilt: 0, won: false, wobble: 0, wobbleV: 0 });
     }
@@ -654,11 +657,18 @@ function updateRails(dt) {
         c.angV -= 28 * dt; c.ang += c.angV * dt;
         if (c.ang <= -1.48) { c.ang = -1.48; c.angV = Math.abs(c.angV) > 2.2 ? -c.angV * .26 : 0; }
         c.cg.rotation.x = c.ang;
+      } else if (!c.down && (c.wob !== 0 || c.wobV !== 0)) {
+        // 가장자리를 스친 카드: 뒤로 휘청했다가 제자리로 (넘어가지 않음)
+        c.wobV += (-c.wob * 230 - c.wobV * 7) * dt; c.wob += c.wobV * dt;
+        if (c.wob > 0) { c.wob = 0; c.wobV = -c.wobV * .3; }   // 앞쪽으론 못 넘어옴 (힌지 멈춤턱)
+        if (Math.abs(c.wob) < .003 && Math.abs(c.wobV) < .02) c.wob = c.wobV = 0;
+        c.cg.rotation.x = c.wob;
       }
     }
   }
 }
 
+let grazeN = 0;   // 가장자리 스침 횟수 (시험 봇이 읽음)
 function stepCorks(dt) {
   const SUB = 8, sdt = dt / SUB;
   for (let i = corks.length - 1; i >= 0; i--) {
@@ -674,16 +684,31 @@ function stepCorks(dt) {
           // 카드 평면 z 근처 체크
           const cz = SHELF_Z + .042;
           if (Math.abs(b.p.z - cz) <= CARD_D / 2 + CORK_R) {
+            // 가운데가 카드 면 안 → 넘어감. 먼저 전부 확인해야 옆 카드 가장자리에 먼저 걸리지 않음.
+            const cy = S.y - .042 + CARD_H / 2;
+            let edge = null, edgeD = 1;
             for (const c of S.cards) {
               if (c.down) continue;
-              const cx = S.x + c.cx, cy = S.y - .042 + CARD_H / 2;
-              if (Math.abs(b.p.x - cx) <= CARD_W / 2 + CORK_R && Math.abs(b.p.y - cy) <= CARD_H / 2 + CORK_R) {
+              const dx = Math.abs(b.p.x - (S.x + c.cx)), dy = Math.abs(b.p.y - cy);
+              if (dx <= CARD_W / 2 && dy <= CARD_H / 2) {
                 b.hit = true;
-                c.down = true; c.angV = -19;
+                c.down = true; c.ang = c.wob; c.angV = -19; c.wob = c.wobV = 0;
                 b.vz = -b.vz * .24; b.vx = b.vx * .35 + (Math.random() - .5) * .45; b.vy = .25 + Math.random() * .2;
                 onCardHit(S, c, b.p.clone());
                 break outer;
               }
+              if (dx <= CARD_W / 2 + CORK_R && dy <= CARD_H / 2 + CORK_R && dx + dy < edgeD) { edge = c; edgeD = dx + dy; }
+            }
+            if (edge) {
+              // 가장자리만 스침: 카드는 휘청하고 서 있음, 코르크는 옆으로 튕겨 나감
+              b.hit = true; grazeN++;
+              edge.wobV = Math.min(edge.wobV, -10.5);   // 최대 약 35° 휘청 (앞에서도 보이게)
+              const side = Math.sign(b.p.x - (S.x + edge.cx)) || 1;
+              b.vz = -b.vz * .3; b.vx = side * (.45 + Math.random() * .2); b.vy = .2 + Math.random() * .15;
+              sfx.graze(); vib(10); spawnBurst(b.p, parseInt(CARD_HEX[edge.k].slice(1), 16), 4, .4);
+              if (AUTO) console.log('LOG graze shelf=' + S.idx + ' card=' + edge.k);
+              onShotMiss('가장자리만 스쳤어요! 가운데를 노려요');
+              break outer;
             }
           }
           // 선반 트레이(흰 판)에 맞으면 튕김
@@ -738,6 +763,7 @@ const sfx = {
     tone(base * 1.5, .06, { type: 'sine', vol: .08, delay: .03 });
   },
   clink() { tone(1100, .05, { type: 'triangle', vol: .07, slide: .7 }); },
+  graze() { tone(760, .05, { type: 'triangle', vol: .08, slide: .82 }); tone(520, .07, { type: 'sine', vol: .05, delay: .04, slide: .9 }); },   // 툭 스치는 소리
   boing() { tone(260, .14, { type: 'sine', vol: .1, slide: 1.5 }); },
   wall() { tone(180, .06, { type: 'triangle', vol: .06, slide: .6 }); },
   tilt() { tone(360, .18, { type: 'sawtooth', vol: .04, slide: .5 }); },
@@ -807,8 +833,8 @@ const sway = { x: 0, y: 0 };
 function computeSway(t) {
   if (AUTO && QS.has('nosway')) { sway.x = sway.y = 0; return; }
   // 부드러운 8자 호흡 흔들림 → 조준점 자체에 그대로 보여서 눈으로 보고 타이밍 맞춤
-  sway.x = Math.sin(t * 2.1) * .0075 + Math.sin(t * 3.6) * .0025;
-  sway.y = Math.cos(t * 1.7) * .0055 + Math.sin(t * 2.9) * .002;
+  sway.x = (Math.sin(t * 2.1) * .0075 + Math.sin(t * 3.6) * .0025) * SWAY_K;
+  sway.y = (Math.cos(t * 1.7) * .0055 + Math.sin(t * 2.9) * .002) * SWAY_K;
 }
 function curAimWorld(out = new THREE.Vector3()) {
   const sx = aim.active || SET.mode === 'button' ? sway.x : 0;
@@ -1027,7 +1053,7 @@ $('bookBtn').onclick = async () => {
   const acc = stat.shots ? Math.round(stat.hits / stat.shots * 100) + '%' : '-';
   openModal(`<h3>도감 (${have}/${LV_MAX})</h3><div class="book">${cells}</div>
     <p>🔫 장전 <b style="color:#ffd84a">${stat.plays}</b> · 발사 <b style="color:#ffd84a">${stat.shots}</b> · 명중 <b style="color:#6dffb0">${stat.hits}</b> (${acc}) · 당첨 <b style="color:#ffd84a">${stat.wins}</b></p>
-    <p style="font-size:14px;color:#b4a6cf">표적 카드 6장을 다 넘기면 공룡이 떨어져요 · 넘긴 카드는 유지돼요</p>
+    <p style="font-size:14px;color:#b4a6cf">표적 카드 6장을 다 넘기면 공룡이 떨어져요 · 카드 가운데를 맞혀야 넘어가요(가장자리는 휘청만) · 넘긴 카드는 유지돼요</p>
     <div class="row"><button id="closeBtn">닫기</button></div>`);
   $('closeBtn').onclick = closeModal;
 };
@@ -1322,7 +1348,7 @@ dinoReady.then(() => {
 window.__shoot = {
   halt: () => { halted = true; }, isReady: () => ready, reloadAmmo, fireAt, finishWin,
   shelves, corks, aim, sway, fx, scene, camera, renderer, render, updateCamera, view, orbit, book, stat,
-  ammo: () => ammo, coins: () => coins, pending: () => pendingWins, busy: () => procs.length,
+  ammo: () => ammo, coins: () => coins, pending: () => pendingWins, busy: () => procs.length, grazes: () => grazeN,
   aimCard: (si, k) => {
     const S = shelves[si], c = S.cards[k];
     aim.x = S.x + c.cx; aim.y = S.y - .042 + CARD_H / 2; aim.active = true; updateGunAndReticle();
