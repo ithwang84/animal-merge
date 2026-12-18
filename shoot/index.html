@@ -219,7 +219,8 @@
 //  오발 방지 4가지: ① 손가락 위 오프셋/트랙패드 조준(시야 안 가림) ② 떼기 직전 ~35ms 좌표 안정화(리프트 떨림 제거)
 //  ③ 아래 취소 구역 & 짧은 스침 무시 ④ 장전 중엔 카메라 회전 잠금 + pointercancel/두 손가락 안전 취소.
 //  공정 규칙: 숨은 확률 0%, 실제 중력·충돌 물리, 넘어간 카드는 다음 판에도 그대로 유지, 공룡 7종 늘 전부 진열, 기다림 없음.
-//  난이도(2026-12-19 조금 올림): 코르크 가운데가 카드 면 안이어야 넘어감(가장자리 스침은 휘청만), 호흡 흔들림 1.3배.
+//  난이도(설정에서 선택, DIFFS): 쉬움 = 코르크 가운데가 카드 면 안이어야 넘어감(가장자리 스침은 휘청만)·흔들림 1.3배·오르내림 1.5배 ±2.5cm.
+//    어려움 = 흔들림 2배·오르내림 2배 ±4.5cm·카드 아래 45%(빗금)는 맞아도 휘청만.
 import * as THREE from 'three';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from '../claw/arcade.js';
 import { DINOS, dinoIcon, prepareDinos, dinoGeo, dinoMaterial } from '../claw/dinos.js';
@@ -235,8 +236,15 @@ const AMMO_MAX = 8;                     // 실기 판타지 반반(200엔 8발) 
 const CARDS_PER = 6;                    // 선반마다 무지개 표적 카드 6장
 const COLS = 3, ROWS = 3;               // 3줄 × 3단 = 9선반 (7종 전부 + 2칸 추가)
 const FIRE_CD = .26;                    // 연발 최소 간격 (초)
-const SWAY_K = 1.3;                     // 호흡 흔들림 크기 (2026-12-19 1.0 → 1.3, 조금 더 어렵게)
 // 카드 판정: 코르크 '가운데'가 카드 면 안에 들어와야 넘어감. 가장자리·틈을 스치면 카드가 흔들리기만 하고 서 있음(눈에 보임).
+// 난이도 (설정에서 바꿈, 전부 눈에 보이는 실력 요소 — 숨은 확률 없음)
+//  sway: 호흡 흔들림 배수 · rail: 오르내림 빠르기 배수 · amp: 오르내림 폭(m)
+//  dead: 카드 아래쪽 이 비율은 경첩 쪽이라 맞아도 안 넘어감 (어려움에선 카드에 빗금으로 보여 줌)
+//  drop: 총이 빨간 점을 곧게 겨누고 코르크는 중력으로 포물선을 그리며 떨어짐 (false면 표적 평면에 영점 맞춤 = 빨간 점에 그대로 맞음)
+const DIFFS = {
+  easy: { name: '쉬움', icon: '🙂', sway: 1.3, rail: 1.5, amp: .025, dead: 0, drop: false },
+  hard: { name: '어려움', icon: '🔥', sway: 2.0, rail: 2.0, amp: .045, dead: .45, drop: true },
+};
 const ALL_KINDS = [1, 2, 3, 4, 5, 6, 7];
 
 // ================= 크기 (m) =================
@@ -252,9 +260,7 @@ const SHELF_Z = -.275;                  // 선반 중심 z
 const CARD_Z = SHELF_Z + .042;          // 표적 카드 평면 z (-.233)
 const COL_X = [-.186, 0, .186];         // 3줄 가로 자리
 const ROW_Y = [.312, .166, .020];       // 3단 기본 높이
-const COL_AMP = .025;                   // 세로 레일 오르내림 진폭 (±2.5cm)
-const RAIL_K = AUTO && QS.has('railk') ? +QS.get('railk') : 1.5;   // 오르내림 빠르기 (2026-12-19 1.0 → 1.5, railk는 시험 비교용)
-const COL_SPEED = [1.05, 1.28, .94].map(v => v * RAIL_K);   // 줄별 오르내림 속도 (rad/s) — 한 번 오르내림 약 4.0 / 3.3 / 4.5초
+const COL_SPEED0 = [1.05, 1.28, .94];   // 줄별 기본 오르내림 속도 (rad/s) × 난이도 rail (쉬움 1.5배 → 한 번 오르내림 약 4.0 / 3.3 / 4.5초)
 const COL_PHASE = [0, 2.1, 4.2];        // 줄별 시작 위상
 const SW = .146, SD = .086, SH = .008;  // 하얀 선반 크기
 const CARD_W = .0185, CARD_H = .034, CARD_D = .0045, CARD_STEP = .022;
@@ -389,6 +395,25 @@ const cardMats = CARD_HEX.map(hex => {
   });
   return std(0xffffff, { map: tex, roughness: .35, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: .22 });
 });
+// 어려움용 카드: 위쪽(55%)에 과녁, 아래쪽(45%)은 어두운 빗금 = 맞아도 안 넘어가는 경첩 쪽
+const cardMatsHard = CARD_HEX.map(hex => {
+  const tex = canvasTex(128, 224, (g, w, h) => {
+    const cut = h * (1 - DIFFS.hard.dead);
+    g.fillStyle = hex; g.fillRect(0, 0, w, h);
+    g.save(); g.beginPath(); g.rect(0, cut, w, h - cut); g.clip();
+    g.fillStyle = 'rgba(20,12,30,.62)'; g.fillRect(0, cut, w, h - cut);
+    g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 9;
+    for (let x = -h; x < w + h; x += 26) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + (h - cut), cut); g.stroke(); }
+    g.restore();
+    g.fillStyle = '#ffffff'; g.fillRect(7, cut - 4, w - 14, 8);   // 경계선
+    g.strokeStyle = '#ffffff'; g.lineWidth = 10; g.strokeRect(7, 7, w - 14, h - 14);
+    const cy = cut / 2 + 4;
+    g.fillStyle = 'rgba(255,255,255,.95)'; g.beginPath(); g.arc(w / 2, cy, 30, 0, 7); g.fill();
+    g.fillStyle = hex; g.beginPath(); g.arc(w / 2, cy, 17, 0, 7); g.fill();
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(w / 2, cy, 7, 0, 7); g.fill();
+  });
+  return std(0xffffff, { map: tex, roughness: .35, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: .22 });
+});
 const cardBackMat = std(0xd8dde8, { roughness: .5, metalness: .15 });
 
 // 콘솔 위 3D LED 탄 수 표시
@@ -509,7 +534,7 @@ function buildCabinet() {
         const cg = new THREE.Group(); cg.position.set(cx, -.042, .042); g.add(cg);
         const cm = new THREE.Mesh(BXG(CARD_W, CARD_H, CARD_D), [cardBackMat, cardBackMat, cardBackMat, cardBackMat, cardMats[k], cardBackMat]);
         cm.position.set(0, CARD_H / 2, 0); cm.castShadow = true; cg.add(cm);
-        cards.push({ k, cx, cg, down: false, ang: 0, angV: 0, wob: 0, wobV: 0 });
+        cards.push({ k, cx, cg, cm, down: false, ang: 0, angV: 0, wob: 0, wobV: 0 });
       }
       shelves.push({ idx: idx++, col: c, row: r, x, baseY, y: baseY, g, trayG, shield, shieldMat, cards, dino: null, lv: 1, tilt: 0, won: false, wobble: 0, wobbleV: 0 });
     }
@@ -630,6 +655,20 @@ function spawnBurst(pos, hex, n = 7, speed = .75) {
     sparks.push({ m, mat, vx: Math.cos(a) * speed * (.4 + Math.random() * .7), vy: up, vz: Math.sin(a) * speed * .5 + .3, life: .28 + Math.random() * .16, max: .42 });
   }
 }
+// 코르크 궤적 점선 (포물선이 눈에 보이게)
+const trailDots = [], trailGeo = new THREE.SphereGeometry(.0019, 6, 5);
+function addTrail(p) {
+  const mat = new THREE.MeshBasicMaterial({ color: hdr(0xfff3d6, 1.5), transparent: true, opacity: .8, depthWrite: false });
+  const m = new THREE.Mesh(trailGeo, mat); m.position.copy(p); scene.add(m);
+  trailDots.push({ m, mat, life: .5 });
+}
+function stepTrail(dt) {
+  for (let i = trailDots.length - 1; i >= 0; i--) {
+    const d = trailDots[i]; d.life -= dt;
+    if (d.life <= 0) { scene.remove(d.m); d.mat.dispose(); trailDots.splice(i, 1); continue; }
+    d.mat.opacity = Math.min(.8, d.life * 2);
+  }
+}
 function stepSparks(dt) {
   for (let i = sparks.length - 1; i >= 0; i--) {
     const s = sparks[i]; s.life -= dt;
@@ -639,11 +678,16 @@ function stepSparks(dt) {
   }
 }
 
-let railT = 0;
+// 줄별 위상을 쌓아 가서 난이도를 바꿔도 선반이 순간이동하지 않음 (폭도 부드럽게 바뀜)
+const colPh = COL_PHASE.slice();
+let railAmp = null;
+const colSpeed = c => COL_SPEED0[c] * D.rail;
 function updateRails(dt) {
-  railT += dt;
+  if (railAmp === null) railAmp = D.amp;
+  railAmp += (D.amp - railAmp) * Math.min(1, dt * 2.5);
+  for (let c = 0; c < COLS; c++) colPh[c] += colSpeed(c) * dt;
   for (const S of shelves) {
-    S.y = S.baseY + Math.sin(railT * COL_SPEED[S.col] + COL_PHASE[S.col]) * COL_AMP;
+    S.y = S.baseY + Math.sin(colPh[S.col]) * railAmp;
     S.g.position.y = S.y;
     // 공룡 맞았을 때 귀여운 흔들림
     if (S.wobble !== 0 || S.wobbleV !== 0) {
@@ -678,6 +722,7 @@ function stepCorks(dt) {
     for (let s = 0; s < SUB; s++) {
       b.vy -= G_CORK * sdt;
       b.p.x += b.vx * sdt; b.p.y += b.vy * sdt; b.p.z += b.vz * sdt;
+      if (!b.hit && (++b.trail % 3) === 0) addTrail(b.p);   // 약 2cm 간격 점
       // 1) 표적 카드 충돌 검사 (뒤로 날아가는 탄만, 아직 서 있는 카드에 대해)
       if (!b.hit && b.vz < 0) {
         outer: for (const S of shelves) {
@@ -693,6 +738,15 @@ function stepCorks(dt) {
               const dx = Math.abs(b.p.x - (S.x + c.cx)), dy = Math.abs(b.p.y - cy);
               if (dx <= CARD_W / 2 && dy <= CARD_H / 2) {
                 b.hit = true;
+                if (D.dead > 0 && b.p.y - (cy - CARD_H / 2) < CARD_H * D.dead) {
+                  // 어려움: 빗금 친 아래쪽(경첩 쪽)은 힘이 안 실려서 휘청만
+                  grazeN++; c.wobV = Math.min(c.wobV, -8);
+                  b.vz = -b.vz * .28; b.vx = b.vx * .3 + (Math.random() - .5) * .3; b.vy = .2 + Math.random() * .12;
+                  sfx.graze(); vib(10); spawnBurst(b.p, parseInt(CARD_HEX[c.k].slice(1), 16), 4, .4);
+                  if (AUTO) console.log('LOG low shelf=' + S.idx + ' card=' + c.k);
+                  onShotMiss('아래쪽은 힘이 안 실려요! 위쪽 과녁을 노려요');
+                  break outer;
+                }
                 c.down = true; c.ang = c.wob; c.angV = -19; c.wob = c.wobV = 0;
                 b.vz = -b.vz * .24; b.vx = b.vx * .35 + (Math.random() - .5) * .45; b.vy = .25 + Math.random() * .2;
                 onCardHit(S, c, b.p.clone());
@@ -741,7 +795,16 @@ function stepCorks(dt) {
 
 // ================= 소리 =================
 let ac = null;
-const SET = Object.assign({ sfx: true, vib: true, bgm: true, gfx: 'auto', mode: 'release' }, JSON.parse(localStorage.getItem('shoot1_settings') || '{}'));
+const SET = Object.assign({ sfx: true, vib: true, bgm: true, gfx: 'auto', mode: 'release', diff: 'easy' }, JSON.parse(localStorage.getItem('shoot1_settings') || '{}'));
+if (AUTO && QS.get('diff')) SET.diff = QS.get('diff');
+if (!DIFFS[SET.diff]) SET.diff = 'easy';
+let D = DIFFS[SET.diff];
+function applyDiff() {
+  D = DIFFS[SET.diff];
+  for (const S of shelves) for (const c of S.cards) c.cm.material[4] = (SET.diff === 'hard' ? cardMatsHard : cardMats)[c.k];
+  const t = document.querySelector('.title');
+  if (t) t.innerHTML = '탕! 사격 뽑기' + (SET.diff === 'hard' ? '<span style="margin-left:6px;padding:2px 7px;border-radius:9px;background:#e11d48;color:#fff;font:900 12px/1.2 sans-serif;letter-spacing:0;text-shadow:none">🔥어려움</span>' : '');
+}
 function audio() { if (AUTO) return null; if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
 function tone(f, dur, o = {}) {
   if (!SET.sfx || !audio()) return;
@@ -834,8 +897,8 @@ const sway = { x: 0, y: 0 };
 function computeSway(t) {
   if (AUTO && QS.has('nosway')) { sway.x = sway.y = 0; return; }
   // 부드러운 8자 호흡 흔들림 → 조준점 자체에 그대로 보여서 눈으로 보고 타이밍 맞춤
-  sway.x = (Math.sin(t * 2.1) * .0075 + Math.sin(t * 3.6) * .0025) * SWAY_K;
-  sway.y = (Math.cos(t * 1.7) * .0055 + Math.sin(t * 2.9) * .002) * SWAY_K;
+  sway.x = (Math.sin(t * 2.1) * .0075 + Math.sin(t * 3.6) * .0025) * D.sway;
+  sway.y = (Math.cos(t * 1.7) * .0055 + Math.sin(t * 2.9) * .002) * D.sway;
 }
 function curAimWorld(out = new THREE.Vector3()) {
   const sx = aim.active || SET.mode === 'button' ? sway.x : 0;
@@ -872,7 +935,8 @@ const modal = $('modal');
 const modalOpen = () => modal.classList.contains('show');
 function defaultGuide() {
   if (ammo <= 0) return '장전 버튼을 눌러 코르크 탄 8발을 넣어요!';
-  return SET.mode === 'release' ? '화면을 끌어서 조준 → 떼면 탕!' : '화면을 끌어서 조준 → 발사! 버튼 탭';
+  const how = SET.mode === 'release' ? '화면을 끌어서 조준 → 떼면 탕!' : '화면을 끌어서 조준 → 발사! 버튼 탭';
+  return SET.diff === 'hard' ? '🔥 코르크는 떨어져요 · 과녁보다 위를! ' + how : how;
 }
 function setGuide(t, hold = 0) { $('guide').textContent = t; guideHold = hold; }
 function showPop(big, small, miss = false) {
@@ -910,6 +974,20 @@ function reloadAmmo() {
   if (AUTO) console.log('LOG reload ammo=' + ammo);
 }
 
+// 총을 표적 평면의 (tx, ty)로 돌리고 총구 끝 월드 좌표를 _mpos에
+function aimGun(tx, ty) {
+  const dx0 = tx - GUN_PIVOT.x, dy0 = ty - (GUN_PIVOT.y + .018), dz0 = CARD_Z - GUN_PIVOT.z;
+  fx.gunYaw.rotation.y = Math.atan2(-dx0, -dz0);
+  fx.gunPitch.rotation.x = Math.atan2(dy0, Math.hypot(dx0, dz0));
+  fx.gunYaw.updateMatrixWorld(true);
+  return fx.muzzle.getWorldPosition(_mpos);
+}
+// 어려움: (tx, ty)를 겨누면 표적 평면에서 얼마나 아래에 맞나 (멀고 높은 칸일수록 더 떨어짐)
+function dropAt(tx, ty) {
+  if (!D.drop) return 0;
+  const m = aimGun(tx, ty), t = Math.hypot(tx - m.x, ty - m.y, CARD_Z - m.z) / V_CORK;
+  return .5 * G_CORK * t * t;
+}
 function fireAt(tx, ty) {
   if (!ready || modalOpen() || ammo <= 0) return false;
   const now = performance.now() / 1000;
@@ -920,22 +998,18 @@ function fireAt(tx, ty) {
   aim.y = Math.max(AIM_Y_MIN, Math.min(AIM_Y_MAX, ty));
   const target = new THREE.Vector3(Math.max(-AIM_X_LIM, Math.min(AIM_X_LIM, tx + sway.x)), Math.max(AIM_Y_MIN, Math.min(AIM_Y_MAX, ty + sway.y)), CARD_Z);
   if (AUTO && QS.has('exact')) target.set(tx, ty, CARD_Z);
-  // 총구 위치 동기화
-  const dx0 = target.x - GUN_PIVOT.x, dy0 = target.y - (GUN_PIVOT.y + .018), dz0 = target.z - GUN_PIVOT.z;
-  fx.gunYaw.rotation.y = Math.atan2(-dx0, -dz0);
-  fx.gunPitch.rotation.x = Math.atan2(dy0, Math.hypot(dx0, dz0));
-  fx.gunYaw.updateMatrixWorld(true);
-  fx.muzzle.getWorldPosition(_mpos);
+  aimGun(target.x, target.y);
 
-  // 중력 보정 포물선 발사 속도 (표적 평면 CARD_Z에 정확히 영점 맞춤)
+  // 쉬움: 중력 보정 포물선 (표적 평면 CARD_Z에 정확히 영점 → 빨간 점에 맞음)
+  // 어려움: 총구 방향 그대로 곧게 쏨 → 날아가며 중력으로 떨어져 빨간 점보다 아래에 맞음 (궤적 점선으로 보임)
   const dist = _mpos.distanceTo(target), tf = Math.max(.03, dist / V_CORK);
   const vx = (target.x - _mpos.x) / tf;
   const vz = (target.z - _mpos.z) / tf;
-  const vy = (target.y - _mpos.y + .5 * G_CORK * tf * tf) / tf;
+  const vy = (target.y - _mpos.y + (D.drop ? 0 : .5 * G_CORK * tf * tf)) / tf;
 
   const m = new THREE.Mesh(corkGeo, corkMat);
   m.position.copy(_mpos); m.rotation.x = Math.PI / 2; m.castShadow = true; scene.add(m);
-  corks.push({ m, p: _mpos.clone(), vx, vy, vz, age: 0, hit: false });
+  corks.push({ m, p: _mpos.clone(), vx, vy, vz, age: 0, hit: false, trail: 0 });
   spawnBurst(_mpos, 0xfff0c8, 4, .35);
 
   ammo--; stat.shots++; fx.recoil = .018;
@@ -1054,7 +1128,7 @@ $('bookBtn').onclick = async () => {
   const acc = stat.shots ? Math.round(stat.hits / stat.shots * 100) + '%' : '-';
   openModal(`<h3>도감 (${have}/${LV_MAX})</h3><div class="book">${cells}</div>
     <p>🔫 장전 <b style="color:#ffd84a">${stat.plays}</b> · 발사 <b style="color:#ffd84a">${stat.shots}</b> · 명중 <b style="color:#6dffb0">${stat.hits}</b> (${acc}) · 당첨 <b style="color:#ffd84a">${stat.wins}</b></p>
-    <p style="font-size:14px;color:#b4a6cf">표적 카드 6장을 다 넘기면 공룡이 떨어져요 · 카드 가운데를 맞혀야 넘어가요(가장자리는 휘청만) · 넘긴 카드는 유지돼요</p>
+    <p style="font-size:14px;color:#b4a6cf">표적 카드 6장을 다 넘기면 공룡이 떨어져요 · 카드 가운데를 맞혀야 넘어가요(가장자리는 휘청만)${SET.diff === 'hard' ? ' · 🔥어려움: 빗금 친 아래쪽도 휘청만' : ''} · 넘긴 카드는 유지돼요 · 난이도는 설정에서</p>
     <div class="row"><button id="closeBtn">닫기</button></div>`);
   $('closeBtn').onclick = closeModal;
 };
@@ -1063,11 +1137,19 @@ $('setBtn').onclick = () => {
   const GFX = { auto: '자동', high: '고화질', low: '저화질' };
   const modeTxt = SET.mode === 'release' ? '떼면 발사 (B · 기본)' : '버튼 발사 (A)';
   openModal(`<h3>설정</h3>
+    <div class="row"><button id="opt_diff" style="background:${SET.diff === 'hard' ? 'linear-gradient(#ef4444,#b91c1c)' : 'linear-gradient(#2fbf71,#1c8a4f)'}">${D.icon} 난이도: ${D.name}</button></div>
+    <p style="font-size:13px;color:#b4a6cf;margin:2px 0 8px">${SET.diff === 'hard' ? '흔들림 크게 · 선반 더 멀리·빠르게 · 코르크가 포물선으로 떨어져 빨간 점보다 아래에 맞아요(멀수록 더) · 카드 위쪽 과녁을 맞혀야 넘어가요 (빗금 친 아래쪽은 휘청만)' : '카드 가운데만 맞히면 넘어가요 · 누르면 🔥어려움으로 바뀌어요'}</p>
     <div class="row"><button id="opt_mode" style="background:linear-gradient(#357ae8,#1d4ed8)">🎯 발사 방식: ${modeTxt}</button></div>
     ${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
     <div class="row"><button id="opt_gfx">🎨 그래픽: ${GFX[SET.gfx]}${SET.gfx === 'auto' ? (hq ? ' (지금 고화질)' : ' (지금 저화질)') : ''}</button></div>
     <div class="row"><button id="fillCoin">🧪 코인 가득 채우기 (테스트용)</button></div>
     <div class="row"><button class="primary" id="closeBtn">닫기</button></div>`);
+  $('opt_diff').onclick = () => {
+    SET.diff = SET.diff === 'hard' ? 'easy' : 'hard';
+    localStorage.setItem('shoot1_settings', JSON.stringify(SET)); applyDiff();
+    toast(SET.diff === 'hard' ? '🔥 어려움: 코르크가 떨어지니 과녁보다 위를 노려요!' : '🙂 쉬움으로 바꿨어요');
+    setGuide(defaultGuide()); $('setBtn').onclick();
+  };
   $('opt_mode').onclick = () => {
     SET.mode = SET.mode === 'release' ? 'button' : 'release';
     localStorage.setItem('shoot1_settings', JSON.stringify(SET));
@@ -1319,7 +1401,7 @@ function stepGame(dt) {
   updateRails(dt);
   computeSway(fx.t);
   stepCorks(dt);
-  stepSparks(dt);
+  stepSparks(dt); stepTrail(dt);
   stepProcs(dt);
   updateGunAndReticle();
   if (guideHold > 0 && (guideHold -= dt) <= 0) setGuide(defaultGuide());
@@ -1346,7 +1428,7 @@ function loop(now) {
 }
 
 // ================= 시작 =================
-buildCabinet();
+buildCabinet(); applyDiff();
 refillCoins(); updateHud(); setButtons(); applyQuality();
 setGuide('기계를 켜는 중…');
 const dinoReady = prepareDinos(!AUTO).catch(() => {});
@@ -1373,10 +1455,13 @@ window.__shoot = {
   },
   shootCard: (si, k) => {
     const S = shelves[si], c = S.cards[k];
-    // 선반 이동 예측 (비행 시간 ~0.095s)
-    const vy = Math.cos(railT * COL_SPEED[S.col] + COL_PHASE[S.col]) * COL_AMP * COL_SPEED[S.col];
-    return fireAt(S.x + c.cx, S.y + vy * .095 - .042 + CARD_H / 2);
+    // 선반 이동 예측 (비행 시간 ~0.095s) + 어려움이면 넘어가는 위쪽 구역 가운데를 노림
+    const vy = Math.cos(colPh[S.col]) * railAmp * colSpeed(S.col);
+    const tx = S.x + c.cx, ty = S.y + vy * .095 - .042 + CARD_H / 2 + D.dead * CARD_H / 2;
+    let ay = ty; for (let i = 0; i < 3; i++) ay = ty + dropAt(tx, ay);   // 어려움: 떨어지는 만큼 위를 겨눔
+    return fireAt(tx, ay);
   },
+  diff: () => D, applyDiff, dropAt,
 };
 </script>
 </body>
