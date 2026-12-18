@@ -903,8 +903,8 @@ function reloadAmmo() {
   if (coins <= 0) { toast('코인이 없어요. ' + fmt(coinAt + COIN_MS - Date.now()) + ' 뒤에 ' + COIN_REFILL + '개 채워져요'); return; }
   audio(); coins--; if (coins === COIN_MAX - 1) coinAt = Date.now();
   ammo = AMMO_MAX; stat.plays++;
-  // 장전하면 카메라를 정면 사격 시점으로 부드럽게 복귀
-  orbit.yaw = 0; orbit.pitch = 0; orbit.zoom = 1;
+  // 장전하면 카메라가 정면으로 돌아오며 선반 앞으로 확대 (updateCamera: orbit.home + zoomIn)
+  orbit.home = true;
   saveCoins(); updateHud(); sfx.insert(); vib(12);
   setGuide(defaultGuide()); setButtons();
   if (AUTO) console.log('LOG reload ammo=' + ammo);
@@ -1133,7 +1133,7 @@ const orbit = { yaw: 0, pitch: 0, zoom: 1 }, _sph = new THREE.Spherical();
     if (pts.size === 2) {
       if (aim.active) endAim();
       const [a, b] = [...pts.values()];
-      pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = orbit.zoom;
+      pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = orbit.zoom; orbit.home = false;
       return;
     }
     if (pts.size !== 1) return;
@@ -1218,7 +1218,7 @@ const orbit = { yaw: 0, pitch: 0, zoom: 1 }, _sph = new THREE.Spherical();
     fireAt(fxAim, fyAim);
   });
   cv.addEventListener('pointercancel', e => { pts.delete(e.pointerId); if (drag && drag.id === e.pointerId) endAim(); });
-  cv.addEventListener('wheel', e => { orbit.zoom = Math.max(.55, Math.min(1.5, orbit.zoom * (1 + e.deltaY * .001))); }, { passive: true });
+  cv.addEventListener('wheel', e => { orbit.home = false; orbit.zoom = Math.max(.55, Math.min(1.5, orbit.zoom * (1 + e.deltaY * .001))); }, { passive: true });
 }
 
 // ================= 카메라 =================
@@ -1231,15 +1231,31 @@ function resize() {
 window.addEventListener('resize', resize);
 const look = new THREE.Vector3();
 const view = { t: AUTO ? (QS.get('view') === '0' ? 0 : 1) : 0, goal: 1 };
-function camDist(k) {
+// 사격 확대: 장전하면 선반 9칸이 화면 폭에 꽉 차게 다가가고, 탄을 다 쓰면 마지막 코르크가 떨어진 뒤 다시 물러남
+const zoomIn = { t: 0 };
+const ZOOM_OUT_AFTER = .9;   // 마지막 발사 뒤 물러나기까지 (초) — 맞았는지 보고 나서
+function camDist(k, z = 0) {
   const vf = camera.fov * Math.PI / 180, tv = Math.tan(vf / 2), th = tv * camera.aspect;
   const play = Math.max((CW + .06) / th, .52 / tv) + .16;
   const full = Math.max((CW + .12) / th, .82 / tv) + .34;
-  return full + (play - full) * k;
+  const close = Math.min(play, Math.max(.275 / th, .30 / tv) - .09);   // 선반 바깥 끝(±.26)이 화면 양옆에 닿는 거리
+  const base = full + (play - full) * k;
+  return base + (close - base) * z * k;
 }
 function updateCamera(dt = 0) {
   if (dt && !AUTO) { view.goal = ready && !napped ? 1 : 0; view.t += (view.goal - view.t) * Math.min(1, dt * 2.0); }
-  const k = view.t * view.t * (3 - 2 * view.t), df = camDist(k), el = .07 + .09 * (1 - k);
+  if (dt) {
+    const shooting = ready && (ammo > 0 || performance.now() / 1000 - aim.lastShot < ZOOM_OUT_AFTER);
+    zoomIn.t += ((shooting ? 1 : 0) - zoomIn.t) * Math.min(1, dt * (shooting ? 3.4 : 2.4));
+    // 장전 때 둘러보던 카메라도 같이 부드럽게 정면으로
+    if (orbit.home) {
+      const a = Math.min(1, dt * 5);
+      orbit.yaw -= orbit.yaw * a; orbit.pitch -= orbit.pitch * a; orbit.zoom += (1 - orbit.zoom) * a;
+      if (Math.abs(orbit.yaw) + Math.abs(orbit.pitch) + Math.abs(orbit.zoom - 1) < .002) { orbit.yaw = orbit.pitch = 0; orbit.zoom = 1; orbit.home = false; }
+    }
+  }
+  const zk = zoomIn.t * zoomIn.t * (3 - 2 * zoomIn.t);
+  const k = view.t * view.t * (3 - 2 * view.t), df = camDist(k, zk), el = .07 + .09 * (1 - k);
   look.set(0, .145 - .04 * (1 - k), -.14);
   camera.position.set(look.x, look.y + df * Math.sin(el), look.z + df * Math.cos(el));
   _sph.setFromVector3(camera.position.clone().sub(look));
@@ -1321,7 +1337,7 @@ function loop(now) {
   const dt = Math.min(.08, (now - last) / 1000); last = now;
   if (dt > 0 || AUTO) {
     const d = Math.max(dt, AUTO ? TICK / 1000 : 0);
-    stepGame(d); updateCamera(dt); animateFx(d); watchPerf(dt);
+    stepGame(d); updateCamera(d); animateFx(d); watchPerf(dt);
     music.update(fx.win > 0 || modalOpen() || napped ? 'off' : 'fun', false);
     const gap = napped ? 100 : 0;
     if (AUTO ? (++frameN % 6 === 0 && !QS.has('nr')) : now - lastDraw >= gap) { render(); lastDraw = now; }
