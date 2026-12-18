@@ -253,7 +253,8 @@ const CARD_Z = SHELF_Z + .042;          // 표적 카드 평면 z (-.233)
 const COL_X = [-.186, 0, .186];         // 3줄 가로 자리
 const ROW_Y = [.312, .166, .020];       // 3단 기본 높이
 const COL_AMP = .025;                   // 세로 레일 오르내림 진폭 (±2.5cm)
-const COL_SPEED = [1.05, 1.28, .94];    // 줄별 오르내림 속도 (rad/s)
+const RAIL_K = AUTO && QS.has('railk') ? +QS.get('railk') : 1.5;   // 오르내림 빠르기 (2026-12-19 1.0 → 1.5, railk는 시험 비교용)
+const COL_SPEED = [1.05, 1.28, .94].map(v => v * RAIL_K);   // 줄별 오르내림 속도 (rad/s) — 한 번 오르내림 약 4.0 / 3.3 / 4.5초
 const COL_PHASE = [0, 2.1, 4.2];        // 줄별 시작 위상
 const SW = .146, SD = .086, SH = .008;  // 하얀 선반 크기
 const CARD_W = .0185, CARD_H = .034, CARD_D = .0045, CARD_STEP = .022;
