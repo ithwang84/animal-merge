@@ -254,13 +254,13 @@ const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness
 const chromeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: .12 });
 const steelMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ec, metalness: .85, roughness: .28 });
 const pearl = new THREE.MeshPhysicalMaterial({ color: 0xffd6e8, metalness: .05, roughness: .3, clearcoat: 1, clearcoatRoughness: .06 });
-const purple = new THREE.MeshPhysicalMaterial({ color: 0x6b3fa8, metalness: .1, roughness: .35, clearcoat: .8 });
+const purple = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: .1, roughness: .35, clearcoat: .8 });   // 무늬(colTex)는 그림을 만든 뒤 붙임
 const glassMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: .03, transparent: true, opacity: .08, envMapIntensity: 1.4, depthWrite: false });
 const acrylMat = new THREE.MeshPhysicalMaterial({ color: 0xeef6ff, metalness: 0, roughness: .08, transparent: true, opacity: .2, envMapIntensity: 1.3, depthWrite: false, side: THREE.DoubleSide });
 const neonP = new THREE.MeshBasicMaterial({ color: hdr(0xff6fb0, 1.7) }), neonY = new THREE.MeshBasicMaterial({ color: hdr(0xffd84a, 1.5) });
 const neonG = new THREE.MeshBasicMaterial({ color: hdr(0x5dff8f, 1.7) }), neonR = new THREE.MeshBasicMaterial({ color: hdr(0xff4b4b, 1.4) }), neonB = new THREE.MeshBasicMaterial({ color: hdr(0x5ab8ff, 1.6) });
 const darkIn = std(0x030406, { roughness: 1, envMapIntensity: 0, side: THREE.BackSide });   // 안쪽 면만 그림 → 위에서 보면 뚫린 구멍처럼 보임
-const fx = { bulbs: null, bulbPos: [], win: 0, t: 0, flash: 0, pushArt: null, marker: null, beam: null, cart: null, cartCoin: null, tray: null, trayN: 0 };
+const fx = { bulbs: null, bulbPos: [], leds: [], win: 0, t: 0, flash: 0, pushArt: null, marker: null, beam: null, cart: null, cartCoin: null, tray: null, trayN: 0, bigCoin: null };
 const add = (geo, mat, x, y, z, o = {}) => {
   const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
   if (o.rx) m.rotation.x = o.rx; if (o.ry) m.rotation.y = o.ry; if (o.rz) m.rotation.z = o.rz;
@@ -311,29 +311,94 @@ async function fontsReady() {
   try { await Promise.race([Promise.all([document.fonts.load('80px "Black Han Sans"', '짤랑! 동전 폭포 넣으면 떨어져요 앞 끝 내 것'), document.fonts.load('40px "Do Hyeon"', '동전 나오는 곳 옆 홈 기계 몫')]), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
 }
 await fontsReady();
-const backTex = canvasTex(1024, 512, (g, w, h) => {                // 2층 뒤 막이 그림: 밤하늘 + 동전 폭포 + 간판 글씨
-  const grd = g.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#2a0f4a'); grd.addColorStop(1, '#7a2a7a');
+function drawDino(g, x, y, k, col, dark, flip = 1) {        // 뒤 그림판용 꼬마 공룡 (만세 하는 모습)
+  g.save(); g.translate(x, y); g.scale(k * flip, k);
+  g.fillStyle = col; g.strokeStyle = dark; g.lineWidth = 3;
+  g.beginPath(); g.ellipse(0, 0, 46, 40, 0, 0, 7); g.fill(); g.stroke();                       // 몸
+  g.beginPath(); g.moveTo(-40, 10); g.quadraticCurveTo(-90, 20, -96, -10); g.quadraticCurveTo(-70, 0, -38, -8); g.fill(); g.stroke();   // 꼬리
+  g.beginPath(); g.ellipse(26, -52, 34, 30, 0, 0, 7); g.fill(); g.stroke();                    // 머리
+  g.fillStyle = dark; for (const [sx, sy] of [[-30, -34], [-8, -44], [14, -80]]) { g.beginPath(); g.moveTo(sx - 9, sy + 6); g.lineTo(sx, sy - 12); g.lineTo(sx + 9, sy + 6); g.fill(); }   // 등 가시
+  g.fillStyle = col; for (const a of [-1, 1]) { g.beginPath(); g.ellipse(10 + a * 26, -26, 9, 22, a * .7, 0, 7); g.fill(); g.stroke(); }   // 만세 팔
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(36, -58, 9, 0, 7); g.fill(); g.fillStyle = '#222'; g.beginPath(); g.arc(38, -57, 5, 0, 7); g.fill();
+  g.strokeStyle = '#222'; g.lineWidth = 3; g.beginPath(); g.arc(34, -44, 10, .2, Math.PI - .4); g.stroke();
+  g.fillStyle = '#ff8fb5'; g.globalAlpha = .7; g.beginPath(); g.arc(20, -40, 6, 0, 7); g.fill(); g.globalAlpha = 1;
+  g.restore();
+}
+function drawCoin(g, x, y, r, sq = 1) {
+  g.fillStyle = '#b07800'; g.beginPath(); g.ellipse(x, y + r * .12, r, r * sq, 0, 0, 7); g.fill();
+  g.fillStyle = '#ffd24a'; g.beginPath(); g.ellipse(x, y, r, r * sq, 0, 0, 7); g.fill();
+  g.strokeStyle = '#fff1a8'; g.lineWidth = Math.max(1.5, r * .1); g.beginPath(); g.ellipse(x, y, r * .7, r * .7 * sq, 0, 0, 7); g.stroke();
+}
+// 뒤 그림판 (폭 .4 × 높이 .47 → 그림도 같은 비율로): 위 = 간판 글씨, 가운데 = 금빛 동전 폭포, 아래 = 공룡 둘 + 한 줄 안내
+const backTex = canvasTex(680, 800, (g, w, h) => {
+  const grd = g.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#1d0838'); grd.addColorStop(.55, '#5a1f78'); grd.addColorStop(1, '#a03a8c');
   g.fillStyle = grd; g.fillRect(0, 0, w, h);
   let s = 9; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(255,255,255,${.3 + rnd() * .6})`; g.beginPath(); g.arc(rnd() * w, rnd() * h * .7, 1 + rnd() * 2.5, 0, 7); g.fill(); }
-  for (let i = 0; i < 26; i++) {                                     // 쏟아지는 동전
-    const x = 60 + rnd() * (w - 120), y = h * .45 + rnd() * h * .5, r = 16 + rnd() * 10, sq = .35 + rnd() * .65;
-    g.fillStyle = '#c68600'; g.beginPath(); g.ellipse(x, y + 3, r, r * sq, 0, 0, 7); g.fill();
-    g.fillStyle = '#ffd24a'; g.beginPath(); g.ellipse(x, y, r, r * sq, 0, 0, 7); g.fill();
-    g.strokeStyle = '#fff1a8'; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, r * .7, r * .7 * sq, 0, 0, 7); g.stroke();
-  }
-  neonText(g, '짤랑! 동전 폭포', w / 2, h * .26, 120, '#ff5fb0');
-  g.font = `44px ${FONT}`; g.textAlign = 'center'; g.fillStyle = '#ffe9a8'; g.fillText('앞 끝에서 떨어지면 내 것!', w / 2, h * .47);
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(255,255,255,${.25 + rnd() * .6})`; g.beginPath(); g.arc(rnd() * w, rnd() * h * .5, 1 + rnd() * 2.2, 0, 7); g.fill(); }
+  // 빛줄기 (가운데에서 퍼짐)
+  g.save(); g.globalAlpha = .16; g.fillStyle = '#ffe9a8';
+  for (let i = 0; i < 12; i++) { const a = -Math.PI / 2 + (i - 5.5) * .22; g.beginPath(); g.moveTo(w / 2, h * .36); g.lineTo(w / 2 + Math.cos(a - .06) * 900, h * .36 + Math.sin(a - .06) * 900); g.lineTo(w / 2 + Math.cos(a + .06) * 900, h * .36 + Math.sin(a + .06) * 900); g.fill(); }
+  g.restore();
+  // 폭포: 위 구름 바위에서 금빛 물줄기가 쏟아짐
+  const fx0 = w * .33, fx1 = w * .67, top = h * .34, bot = h * .86;
+  const fall = g.createLinearGradient(fx0, 0, fx1, 0);
+  ['#ffcf3a', '#fff3b0', '#ffd84a', '#ffb800', '#fff0a0', '#ffcf3a'].forEach((c, i, a) => fall.addColorStop(i / (a.length - 1), c));
+  g.fillStyle = fall; g.beginPath(); g.moveTo(fx0, top); g.lineTo(fx1, top); g.quadraticCurveTo(fx1 + 30, (top + bot) / 2, fx1 + 70, bot); g.lineTo(fx0 - 70, bot); g.quadraticCurveTo(fx0 - 30, (top + bot) / 2, fx0, top); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 4;
+  for (let i = 0; i < 9; i++) { const x = fx0 + 14 + i * (fx1 - fx0 - 28) / 8; g.beginPath(); g.moveTo(x, top + 10); g.quadraticCurveTo(x + (x - w / 2) * .15, (top + bot) / 2, x + (x - w / 2) * .45, bot - 10); g.stroke(); }
+  for (let i = 0; i < 16; i++) drawCoin(g, fx0 - 40 + rnd() * (fx1 - fx0 + 80), top + 30 + rnd() * (bot - top - 60), 10 + rnd() * 9, .35 + rnd() * .65);
+  g.fillStyle = '#f4e6ff'; for (const [x, y, r] of [[w * .38, top, 44], [w * .5, top - 22, 56], [w * .62, top, 44], [w * .3, top + 14, 30], [w * .7, top + 14, 30]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }   // 구름
+  // 아래 물보라 + 쌓인 동전
+  for (let i = 0; i < 22; i++) drawCoin(g, w * .12 + rnd() * w * .76, bot - 6 + rnd() * 40, 14 + rnd() * 8, .4 + rnd() * .2);
+  g.fillStyle = '#fff6c8'; for (let i = 0; i < 26; i++) { const x = w * .2 + rnd() * w * .6, y = bot - 30 - rnd() * 70, r = 3 + rnd() * 6; g.beginPath(); for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2, rr = k % 2 ? r * .4 : r; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); }
+  drawDino(g, w * .14, h * .72, 1.05, '#7cd67a', '#3d8a40', 1);
+  drawDino(g, w * .86, h * .72, 1.05, '#ffb0d0', '#c4557f', -1);
+  // 위 간판 글씨
+  neonText(g, '짤랑!', w / 2, h * .1, 120, '#ff5fb0');
+  neonText(g, '동전 폭포', w / 2, h * .22, 84, '#ffd84a');
+  // 아래 안내 띠
+  g.fillStyle = 'rgba(20,6,30,.78)'; g.beginPath(); g.roundRect(w * .1, h * .905, w * .8, 54, 27); g.fill();
+  g.font = `38px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#ffe9a8'; g.fillText('앞 끝에서 떨어지면 내 것!', w / 2, h * .905 + 29);
+});
+const ledgeTopTex = canvasTex(256, 1024, (g, w, h) => {             // 옆 턱 윗면: 진보라 + 금 점 줄
+  g.fillStyle = '#3a1660'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#5b2a8c'; g.fillRect(w * .15, 0, w * .7, h);
+  g.fillStyle = '#ffd24a'; for (let y = 24; y < h; y += 48) { g.beginPath(); g.arc(w / 2, y, 14, 0, 7); g.fill(); }
+  g.fillStyle = '#fff1a8'; for (let y = 24; y < h; y += 48) { g.beginPath(); g.arc(w / 2 - 4, y - 4, 4, 0, 7); g.fill(); }
+});
+const ledgeSideTex = canvasTex(1024, 256, (g, w, h) => {            // 옆 턱 안쪽 면(판 쪽): 분홍 판 + 금 띠 + 별
+  const grd = g.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#ff8cc6'); grd.addColorStop(1, '#c94a9a');
+  g.fillStyle = grd; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffd24a'; g.fillRect(0, h * .12, w, h * .08); g.fillStyle = '#b07800'; g.fillRect(0, h * .2, w, h * .02);
+  g.fillStyle = 'rgba(255,255,255,.8)';
+  for (let x = 40; x < w; x += 110) { const y = h * .6, r = 22; g.beginPath(); for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2 - Math.PI / 2, rr = k % 2 ? r * .45 : r; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); }
+});
+const hazardTex = canvasTex(256, 256, (g, w, h) => {                // 옆 홈 뒤 경고판: 빨강·흰 사선 (기계 몫)
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#e8283c'; for (let x = -h; x < w; x += 64) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + 32, h); g.lineTo(x + 32 + h, 0); g.lineTo(x + h, 0); g.fill(); }
+});
+const colTex = canvasTex(256, 1024, (g, w, h) => {                  // 바깥 기둥 · 지붕: 보라 + 옅은 사선 + 작은 별
+  g.fillStyle = '#6b3fa8'; g.fillRect(0, 0, w, h);
+  g.fillStyle = 'rgba(255,255,255,.07)'; for (let y = -w; y < h; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y + w); g.lineTo(w, y + w + 26); g.lineTo(0, y + 26); g.fill(); }
+  let s = 4; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = 'rgba(255,230,150,.8)'; for (let i = 0; i < 40; i++) { const x = rnd() * w, y = rnd() * h, r = 3 + rnd() * 5; g.beginPath(); for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2 - Math.PI / 2, rr = k % 2 ? r * .45 : r; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); }
 });
 const signTex = canvasTex(1024, 256, (g, w, h) => {                // 지붕 간판
   g.fillStyle = '#16081f'; g.fillRect(0, 0, w, h);
   neonText(g, '짤랑! 동전 폭포', w / 2, h / 2 + 6, 132, '#ffd84a');
 });
+purple.map = colTex;
 const signMat = new THREE.MeshBasicMaterial({ map: signTex, color: new THREE.Color(1.25, 1.25, 1.25) });
 const backMat = std(0xffffff, { map: backTex, roughness: .5, emissive: 0xffffff, emissiveMap: backTex, emissiveIntensity: .35 });
 const faceMat = std(0xffffff, { map: rainbow, roughness: .35, emissive: 0xffffff, emissiveMap: rainbow, emissiveIntensity: .15 });
 
 // ================= 기계 (그림) =================
+function ledRow(pos, hex, r = .004, parent = scene) {   // 줄지어 깜빡이는 작은 불빛 (animateFx가 돌아가며 켬)
+  const m = new THREE.InstancedMesh(new THREE.SphereGeometry(r, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }), pos.length);
+  const m4 = new THREE.Matrix4(), c = new THREE.Color(hex);
+  pos.forEach((p, i) => { m.setMatrixAt(i, m4.makeTranslation(p[0], p[1], p[2])); m.setColorAt(i, c); });
+  parent.add(m); fx.leds.push({ mesh: m, hex, n: pos.length }); return m;
+}
 function buildCabinet() {
   const bedM = std(0xffffff, { map: bedTex, roughness: .35, metalness: .15 });
   boxAt(bedM, -HW, HW, -.03, 0, -.45, LF, { recv: true });                      // 1층 바닥
@@ -346,8 +411,13 @@ function buildCabinet() {
     boxAt(neonR, s < 0 ? -HW - .003 : HW, s < 0 ? -HW : HW + .003, -.003, .002, LF - GUT, LF);
     boxAt(neonR, x0, x1, -.003, .002, LF - GUT - .003, LF - GUT);
     // 옆 홈 뒤: 1층 옆 턱 (물리 옆벽과 같은 높이)
-    boxAt(pearl, x0, x1, -.03, .14, -.45, LF - GUT, { cast: true });
-    boxAt(neonP, s < 0 ? -HW - .002 : HW - .0005, s < 0 ? -HW + .0005 : HW + .002, .136, .141, -.45, LF - GUT);
+    const inner = std(0xffffff, { map: ledgeSideTex, roughness: .25, metalness: .35 }), topM = std(0xffffff, { map: ledgeTopTex, roughness: .35, metalness: .2 });
+    const endM = std(0xffffff, { map: hazardTex, roughness: .45 }), outM = std(0x3a1660, { roughness: .5 });
+    const ledge = boxAt(pearl, x0, x1, -.03, .14, -.45, LF - GUT, { cast: true });
+    ledge.material = s < 0 ? [inner, outM, topM, outM, endM, outM] : [outM, inner, topM, outM, endM, outM];   // 판 쪽 면 · 윗면 · 앞면(경고 줄무늬)
+    add(CYL(.0045, .0045, .45 + LF - GUT, 14), chromeMat, s * (HW + .0045), .1445, (-.45 + LF - GUT) / 2, { rx: Math.PI / 2, cast: true });   // 크롬 손잡이
+    const lp = []; for (let z = -.16; z < LF - GUT - .006; z += .021) lp.push([s * (HW + .0055), .152, z]);
+    ledRow(lp, 0xff6fb0, .0042);
   }
   // 바깥 몸통: 옆 기둥 · 받침 · 지붕
   for (const s of [-1, 1]) {
@@ -366,7 +436,22 @@ function buildCabinet() {
   });
   add(new THREE.PlaneGeometry(SIDE * 2, -.3 - FLOOR - .02), std(0xffffff, { map: baseTex, roughness: .45 }), 0, (FLOOR + .02 - .3) / 2, GLASS_Z + .0205);
   for (const y of [-.305, FLOOR + .03]) boxAt(neonP, -SIDE, SIDE, y - .004, y + .004, GLASS_Z + .02, GLASS_Z + .026);
-  boxAt(pearl, -SIDE, SIDE, -.3, -.03, GLASS_Z, GLASS_Z + .02);                  // 앞 유리 아래 앞판
+  const ctlTex = canvasTex(592, 400, (g, w, h) => {                   // 앞 유리 아래 조작판: 화면 버튼과 같은 ◀ 넣기 ▶ + 동전 넣는 구멍
+    const grd = g.createLinearGradient(0, 0, 0, h); grd.addColorStop(0, '#3a1660'); grd.addColorStop(1, '#22093a'); g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#ffd24a'; g.fillRect(0, 0, w, 10); g.fillStyle = '#ff6fb0'; g.fillRect(0, h - 10, w, 10);
+    const btn = (x, y, r, c0, c1, txt, fs) => {
+      g.fillStyle = '#dfe3ea'; g.beginPath(); g.arc(x, y, r + 10, 0, 7); g.fill();
+      const rg = g.createRadialGradient(x - r * .3, y - r * .35, 4, x, y, r); rg.addColorStop(0, c0); rg.addColorStop(1, c1);
+      g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+      g.font = `${fs}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(txt, x, y + 3);
+    };
+    btn(130, 215, 58, '#c8f2ff', '#1479c4', '◀', 56); btn(296, 205, 80, '#fffbe0', '#d99a00', '넣기', 52); btn(462, 215, 58, '#c8f2ff', '#1479c4', '▶', 56);
+    g.fillStyle = '#111'; g.beginPath(); g.roundRect(268, 322, 56, 14, 7); g.fill();                 // 동전 넣는 구멍
+    g.font = `26px ${FONT}`; g.textAlign = 'center'; g.fillStyle = '#ffe9a8'; g.fillText('동전 넣는 곳', 296, 362);
+    g.fillStyle = '#ffe9a8'; g.font = `30px ${FONT}`; g.fillText('짤랑! 동전 폭포', 296, 56);
+  });
+  const ctl = boxAt(pearl, -SIDE, SIDE, -.3, -.03, GLASS_Z, GLASS_Z + .02);          // 앞 유리 아래 조작판
+  ctl.material = [pearl, pearl, pearl, pearl, std(0xffffff, { map: ctlTex, roughness: .35, emissive: 0xffffff, emissiveMap: ctlTex, emissiveIntensity: .2 }), pearl];
   boxAt(purple, -SIDE - .05, SIDE + .05, TOP, TOP + .14, -.46, GLASS_Z + .02);  // 지붕
   add(new THREE.PlaneGeometry((SIDE + .05) * 2 - .02, .12), signMat, 0, TOP + .07, GLASS_Z + .021);
   add(new THREE.PlaneGeometry(SIDE * 2, TOP), glassMat, 0, TOP / 2, GLASS_Z, { recv: false });   // 앞 유리
@@ -382,6 +467,16 @@ function buildCabinet() {
   const lab = canvasTex(512, 96, (g, w, h) => { g.fillStyle = '#1a0c16'; g.fillRect(0, 0, w, h); g.font = `56px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#ffe066'; g.fillText('동전 나오는 곳', w / 2, h / 2 + 2); });
   add(new THREE.PlaneGeometry(.24, .045), new THREE.MeshBasicMaterial({ map: lab }), 0, TY + .15, TZ + .001);
   fx.tray = new THREE.InstancedMesh(coinGeo, coinMats, 60); fx.tray.count = 0; fx.tray.castShadow = true; scene.add(fx.tray);
+  { const lp = []; for (let x = -HW + .012; x <= HW - .011; x += .0205) lp.push([x, -.011, LF + .0012]); ledRow(lp, 0x4dff8a, .0042); }   // 앞 끝 아래 초록 불빛 (내 것이 되는 곳)
+  for (let x = -SIDE + .012; x <= SIDE - .011; x += .026) fx.bulbPos.push([x, CH_Y + .052, ZB + .004]);                                  // 뒤 그림판 위 전구 줄
+  boxAt(chromeMat, -SIDE, SIDE, TOP - .012, TOP, GLASS_Z - .004, GLASS_Z + .02);                                                          // 앞 유리 위 크롬 테
+  // 지붕 위 큰 금화 (천천히 돎)
+  add(CYL(.012, .02, .03, 16), chromeMat, 0, TOP + .155, -.05, { cast: true });
+  fx.bigCoin = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .018, 48), coinMats); fx.bigCoin.rotation.x = Math.PI / 2;
+  const bc = new THREE.Group(); bc.position.set(0, TOP + .245, -.05); bc.add(fx.bigCoin); scene.add(bc); fx.bigCoinG = bc;
+  add(new THREE.TorusGeometry(.082, .004, 8, 48), neonY, 0, 0, 0, { parent: bc });
+  // 기계 안 색 조명 (분홍 · 하늘색): 동전에 오락실 빛이 비침
+  for (const [x, c] of [[-SIDE + .03, 0xff5fb0], [SIDE - .03, 0x4fd2ff]]) { const L = new THREE.PointLight(c, .22, .8, 1.6); L.position.set(x, .3, -.06); scene.add(L); }
   // 바닥
   const carpet = canvasTex(512, 512, paintCarpet); carpet.wrapS = carpet.wrapT = THREE.RepeatWrapping; carpet.repeat.set(5, 5);
   add(new THREE.PlaneGeometry(8, 8), std(0xffffff, { map: carpet, roughness: .9 }), 0, FLOOR, 0, { rx: -Math.PI / 2 });
@@ -401,16 +496,21 @@ function buildPusherArt() {                          // 2층 판 (앞뒤로 움�
   boxAt(faceMat, -HW + .001, HW - .001, .001, PU - .006, -.004, 0, { parent: g, cast: true });
   boxAt(std(0x8fb8e8, { roughness: .4 }), -HW + .001, HW - .001, .001, PU - .006, -PLEN, -.004, { parent: g });
   boxAt(neonB, -HW + .001, HW - .001, PU - .003, PU + .0005, -.004, .0005, { parent: g });
+  { const lp = []; for (let x = -HW + .012; x <= HW - .011; x += .0205) lp.push([x, PU - .011, .0012]); ledRow(lp, 0x5ab8ff, .0038, g); }   // 2층 판 앞면 불빛 줄
   scene.add(g); fx.pushArt = g;
 }
 function buildChute() {                              // 미끄럼틀: 위쪽 쇠막대 + 좌우로 움직이는 노란 수레 + 떨어질 자리 표시
   add(CYL(.004, .004, 2 * SIDE, 12), chromeMat, 0, CH_Y + .02, CH_Z, { rz: Math.PI / 2, cast: true });
   for (const s of [-1, 1]) add(BXG(.012, .03, .012), chromeMat, s * (SIDE - .006), CH_Y + .02, CH_Z);
+  add(CYL(.003, .003, 2 * SIDE, 12), chromeMat, 0, CH_Y + .036, CH_Z, { rz: Math.PI / 2 });   // 위 레일 하나 더
+  for (const s of [-1, 1]) add(new THREE.SphereGeometry(.009, 14, 10), neonP, s * (SIDE - .006), CH_Y + .045, CH_Z);
   const cart = new THREE.Group();
-  const cupM = new THREE.MeshPhysicalMaterial({ color: 0xffd84a, emissive: 0xffa800, emissiveIntensity: .35, roughness: .25, clearcoat: 1 });
-  add(BXG(.052, .018, .03), cupM, 0, .012, 0, { parent: cart, cast: true });
-  add(CYL(R + .004, R + .006, .012, 28, true), cupM, 0, -.002, 0, { parent: cart });
-  add(CYL(.005, .005, .012, 10), chromeMat, 0, .022, 0, { parent: cart });
+  const goldM = new THREE.MeshPhysicalMaterial({ color: 0xffcf3a, metalness: .8, roughness: .22, clearcoat: 1, emissive: 0x7a4a00, emissiveIntensity: .25 });
+  const cone = new THREE.Mesh(new THREE.CylinderGeometry(.034, R + .005, .03, 32, 1, true), goldM); cone.position.y = .016; cone.material.side = THREE.DoubleSide; cone.castShadow = true; cart.add(cone);   // 깔때기
+  add(new THREE.TorusGeometry(.034, .003, 8, 32), neonP, 0, .031, 0, { parent: cart, rx: Math.PI / 2 });                 // 깔때기 입구 분홍 불빛
+  add(new THREE.TorusGeometry(R + .006, .0035, 8, 32), chromeMat, 0, .001, 0, { parent: cart, rx: Math.PI / 2 });       // 아래 크롬 테
+  add(BXG(.012, .02, .012), chromeMat, 0, .036, 0, { parent: cart });                                                   // 레일에 거는 고리
+  const arrow = new THREE.Mesh(new THREE.ConeGeometry(.007, .012, 3), neonY); arrow.rotation.x = Math.PI; arrow.position.set(0, -.012, R + .012); cart.add(arrow); fx.arrow = arrow;
   fx.cartCoin = new THREE.Mesh(coinGeo, coinMats); fx.cartCoin.position.set(0, .0, 0); cart.add(fx.cartCoin);
   scene.add(cart); fx.cart = cart;
   fx.marker = new THREE.Group();                     // 떨어질 자리: 노란 고리 + 옅은 원판
@@ -423,7 +523,7 @@ function buildChute() {                              // 미끄럼틀: 위쪽 쇠
 
 // ================= 동전 그림 (한꺼번에 그림) =================
 const coinGeo = new THREE.CylinderGeometry(R, R, 2 * HH, 28, 1);
-const coinMats = [new THREE.MeshStandardMaterial({ color: 0xffc73a, metalness: .55, roughness: .32, emissive: 0x6a4200, emissiveIntensity: .25 }), new THREE.MeshStandardMaterial({ color: 0xffffff, map: coinFace, metalness: .45, roughness: .34, emissive: 0xffffff, emissiveMap: coinFace, emissiveIntensity: .12 }), null];
+const coinMats = [new THREE.MeshStandardMaterial({ color: 0xffc73a, metalness: .55, roughness: .32, emissive: 0x6a4200, emissiveIntensity: .25 }), new THREE.MeshStandardMaterial({ color: 0xffffff, map: coinFace, metalness: .45, roughness: .42, emissive: 0xffffff, emissiveMap: coinFace, emissiveIntensity: .12 }), null];
 coinMats[2] = coinMats[1];
 const MAXC = 420;
 const coinArt = new THREE.InstancedMesh(coinGeo, coinMats, MAXC);
@@ -808,7 +908,7 @@ const view = { t: AUTO ? (QS.get('view') === '0' ? 0 : 1) : 0, goal: AUTO ? (QS.
 function camDist(k) {                                // k = 1 판 가까이(놀 때), 0 기계 전체
   const vf = camera.fov * Math.PI / 180, tv = Math.tan(vf / 2), th = tv * camera.aspect;
   const play = Math.max((HW + .035) / th, .19 / tv) + .04;
-  const full = Math.max((SIDE + .1) / th, .84 / tv) + .3;
+  const full = Math.max((SIDE + .1) / th, .98 / tv) + .3;   // 지붕 위 큰 금화까지
   return full + (play - full) * k;
 }
 const orbit = { yaw: 0, pitch: 0, zoom: 1 }, _sph = new THREE.Spherical();
@@ -836,7 +936,7 @@ const orbit = { yaw: 0, pitch: 0, zoom: 1 }, _sph = new THREE.Spherical();
 function updateCamera(dt = 0) {
   if (dt && !AUTO) { view.goal = ready && !machine.napped ? 1 : 0; view.t += (view.goal - view.t) * Math.min(1, dt * 1.8); }
   const k = view.t * view.t * (3 - 2 * view.t), df = camDist(k), el = .3 + .5 * k;   // 놀 때: 유리 앞 비스듬히 위에서 (지붕 밑)
-  look.set(0, -.1 + .11 * k, -.02 - .03 * k);
+  look.set(0, .03 - .02 * k, -.02 - .03 * k);
   camera.position.set(look.x, look.y + df * Math.sin(el), look.z + df * Math.cos(el));
   _sph.setFromVector3(camera.position.clone().sub(look));
   _sph.theta += orbit.yaw; _sph.phi = Math.min(1.5, Math.max(.15, _sph.phi - orbit.pitch)); _sph.radius *= orbit.zoom;
@@ -876,7 +976,13 @@ function animateFx(dt) {
       fx.bulbs.setColorAt(i, on ? _cc.setHex(party ? 0xfff0c0 : 0xffd9a0).multiplyScalar(2.6) : _cc.setHex(0xffa850).multiplyScalar(.3));
     }
     fx.bulbs.instanceColor.needsUpdate = true;
+    for (const L of fx.leds) {                        // 줄 불빛: 돌아가며 켜짐 (얻으면 빠르게)
+      for (let i = 0; i < L.n; i++) { const on = party ? (i + bstep) % 2 === 0 : (i + bstep) % 4 < 2; L.mesh.setColorAt(i, _cc.setHex(L.hex).multiplyScalar(on ? 2.4 : .35)); }
+      L.mesh.instanceColor.needsUpdate = true;
+    }
   }
+  fx.bigCoinG.rotation.y = fx.t * (party ? 3 : .7);
+  fx.arrow.position.y = -.012 - Math.abs(Math.sin(fx.t * 5)) * .005;
   fx.pushArt.position.z = pf(machine.t);
   // 미끄럼틀 수레 · 떨어질 자리 (아래로 빛을 쏴서 맞는 곳)
   fx.cart.position.set(chute.x, CH_Y, CH_Z);
