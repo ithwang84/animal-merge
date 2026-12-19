@@ -220,7 +220,8 @@
 //  ③ 아래 취소 구역 & 짧은 스침 무시 ④ 장전 중엔 카메라 회전 잠금 + pointercancel/두 손가락 안전 취소.
 //  공정 규칙: 숨은 확률 0%, 실제 중력·충돌 물리, 넘어간 카드는 다음 판에도 그대로 유지, 공룡 7종 늘 전부 진열, 기다림 없음.
 //  난이도(설정에서 선택, DIFFS): 쉬움 = 코르크 가운데가 카드 면 안이어야 넘어감(가장자리 스침은 휘청만)·흔들림 1.3배·오르내림 1.5배 ±2.5cm.
-//    어려움 = 흔들림 2배·오르내림 2배 ±4.5cm·카드 아래 45%(빗금)는 맞아도 휘청만.
+//    보통 = 포물선 낙차·흔들림 1.6배·오르내림 1.75배 ±3.5cm·카드 판정은 쉬움과 같음.
+//    어려움 = 포물선 낙차·흔들림 2배·오르내림 2배 ±4.5cm·카드 아래 45%(빗금)는 맞아도 휘청만.
 import * as THREE from 'three';
 import { buildRoomEnv, makeComposer, canvasTex, hdr, neonText, paintCarpet } from '../claw/arcade.js';
 import { DINOS, dinoIcon, prepareDinos, dinoGeo, dinoMaterial } from '../claw/dinos.js';
@@ -242,9 +243,17 @@ const FIRE_CD = .26;                    // 연발 최소 간격 (초)
 //  dead: 카드 아래쪽 이 비율은 경첩 쪽이라 맞아도 안 넘어감 (어려움에선 카드에 빗금으로 보여 줌)
 //  drop: 총이 빨간 점을 곧게 겨누고 코르크는 중력으로 포물선을 그리며 떨어짐 (false면 표적 평면에 영점 맞춤 = 빨간 점에 그대로 맞음)
 const DIFFS = {
-  easy: { name: '쉬움', icon: '🙂', sway: 1.3, rail: 1.5, amp: .025, dead: 0, drop: false },
-  hard: { name: '어려움', icon: '🔥', sway: 2.0, rail: 2.0, amp: .045, dead: .45, drop: true },
+  easy: { name: '쉬움', icon: '🙂', sway: 1.3, rail: 1.5, amp: .025, dead: 0, drop: false, color: ['#2fbf71', '#1c8a4f'],
+    desc: '코르크가 빨간 점에 그대로 맞아요 · 카드 가운데만 맞히면 넘어가요',
+    guide: '', toast: '🙂 쉬움: 빨간 점에 그대로 맞아요' },
+  normal: { name: '보통', icon: '🎯', sway: 1.6, rail: 1.75, amp: .035, dead: 0, drop: true, color: ['#f59e0b', '#b45309'],
+    desc: '코르크가 포물선으로 떨어져 빨간 점보다 아래에 맞아요(멀수록 더) · 흔들림·선반은 조금 더 · 카드 가운데만 맞히면 넘어가요',
+    guide: '🎯 코르크는 떨어져요 · 조금 위를! ', toast: '🎯 보통: 코르크가 떨어지니 조금 위를 노려요!' },
+  hard: { name: '어려움', icon: '🔥', sway: 2.0, rail: 2.0, amp: .045, dead: .45, drop: true, color: ['#ef4444', '#b91c1c'],
+    desc: '흔들림 크게 · 선반 더 멀리·빠르게 · 코르크가 포물선으로 떨어져 빨간 점보다 아래에 맞아요(멀수록 더) · 카드 위쪽 과녁을 맞혀야 넘어가요 (빗금 친 아래쪽은 휘청만)',
+    guide: '🔥 코르크는 떨어져요 · 과녁보다 위를! ', toast: '🔥 어려움: 코르크가 떨어지니 과녁보다 위를 노려요!' },
 };
+const DIFF_ORDER = ['easy', 'normal', 'hard'];
 const ALL_KINDS = [1, 2, 3, 4, 5, 6, 7];
 
 // ================= 크기 (m) =================
@@ -801,9 +810,9 @@ if (!DIFFS[SET.diff]) SET.diff = 'easy';
 let D = DIFFS[SET.diff];
 function applyDiff() {
   D = DIFFS[SET.diff];
-  for (const S of shelves) for (const c of S.cards) c.cm.material[4] = (SET.diff === 'hard' ? cardMatsHard : cardMats)[c.k];
+  for (const S of shelves) for (const c of S.cards) c.cm.material[4] = (D.dead > 0 ? cardMatsHard : cardMats)[c.k];
   const t = document.querySelector('.title');
-  if (t) t.innerHTML = '탕! 사격 뽑기' + (SET.diff === 'hard' ? '<span style="margin-left:6px;padding:2px 7px;border-radius:9px;background:#e11d48;color:#fff;font:900 12px/1.2 sans-serif;letter-spacing:0;text-shadow:none">🔥어려움</span>' : '');
+  if (t) t.innerHTML = '탕! 사격 뽑기' + (SET.diff !== 'easy' ? `<span style="margin-left:6px;padding:2px 7px;border-radius:9px;background:${D.color[1]};color:#fff;font:900 12px/1.2 sans-serif;letter-spacing:0;text-shadow:none">${D.icon}${D.name}</span>` : '');
 }
 function audio() { if (AUTO) return null; if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (ac && ac.state === 'suspended') ac.resume(); return ac; }
 function tone(f, dur, o = {}) {
@@ -936,7 +945,7 @@ const modalOpen = () => modal.classList.contains('show');
 function defaultGuide() {
   if (ammo <= 0) return '장전 버튼을 눌러 코르크 탄 8발을 넣어요!';
   const how = SET.mode === 'release' ? '화면을 끌어서 조준 → 떼면 탕!' : '화면을 끌어서 조준 → 발사! 버튼 탭';
-  return SET.diff === 'hard' ? '🔥 코르크는 떨어져요 · 과녁보다 위를! ' + how : how;
+  return D.guide + how;
 }
 function setGuide(t, hold = 0) { $('guide').textContent = t; guideHold = hold; }
 function showPop(big, small, miss = false) {
@@ -1128,7 +1137,7 @@ $('bookBtn').onclick = async () => {
   const acc = stat.shots ? Math.round(stat.hits / stat.shots * 100) + '%' : '-';
   openModal(`<h3>도감 (${have}/${LV_MAX})</h3><div class="book">${cells}</div>
     <p>🔫 장전 <b style="color:#ffd84a">${stat.plays}</b> · 발사 <b style="color:#ffd84a">${stat.shots}</b> · 명중 <b style="color:#6dffb0">${stat.hits}</b> (${acc}) · 당첨 <b style="color:#ffd84a">${stat.wins}</b></p>
-    <p style="font-size:14px;color:#b4a6cf">표적 카드 6장을 다 넘기면 공룡이 떨어져요 · 카드 가운데를 맞혀야 넘어가요(가장자리는 휘청만)${SET.diff === 'hard' ? ' · 🔥어려움: 빗금 친 아래쪽도 휘청만' : ''} · 넘긴 카드는 유지돼요 · 난이도는 설정에서</p>
+    <p style="font-size:14px;color:#b4a6cf">표적 카드 6장을 다 넘기면 공룡이 떨어져요 · 카드 가운데를 맞혀야 넘어가요(가장자리는 휘청만)${D.drop ? ' · ' + D.icon + D.name + ': 코르크가 떨어져요' : ''}${D.dead > 0 ? ' · 빗금 친 아래쪽도 휘청만' : ''} · 넘긴 카드는 유지돼요 · 난이도는 설정에서</p>
     <div class="row"><button id="closeBtn">닫기</button></div>`);
   $('closeBtn').onclick = closeModal;
 };
@@ -1137,17 +1146,17 @@ $('setBtn').onclick = () => {
   const GFX = { auto: '자동', high: '고화질', low: '저화질' };
   const modeTxt = SET.mode === 'release' ? '떼면 발사 (B · 기본)' : '버튼 발사 (A)';
   openModal(`<h3>설정</h3>
-    <div class="row"><button id="opt_diff" style="background:${SET.diff === 'hard' ? 'linear-gradient(#ef4444,#b91c1c)' : 'linear-gradient(#2fbf71,#1c8a4f)'}">${D.icon} 난이도: ${D.name}</button></div>
-    <p style="font-size:13px;color:#b4a6cf;margin:2px 0 8px">${SET.diff === 'hard' ? '흔들림 크게 · 선반 더 멀리·빠르게 · 코르크가 포물선으로 떨어져 빨간 점보다 아래에 맞아요(멀수록 더) · 카드 위쪽 과녁을 맞혀야 넘어가요 (빗금 친 아래쪽은 휘청만)' : '카드 가운데만 맞히면 넘어가요 · 누르면 🔥어려움으로 바뀌어요'}</p>
+    <div class="row"><button id="opt_diff" style="background:linear-gradient(${D.color[0]},${D.color[1]})">${D.icon} 난이도: ${D.name} <small style="opacity:.75">(누르면 바뀜)</small></button></div>
+    <p style="font-size:13px;color:#b4a6cf;margin:2px 0 8px">${D.desc}<br>${DIFF_ORDER.map(k => (k === SET.diff ? '<b style="color:#fff">' : '<span>') + DIFFS[k].icon + DIFFS[k].name + (k === SET.diff ? '</b>' : '</span>')).join(' → ')}</p>
     <div class="row"><button id="opt_mode" style="background:linear-gradient(#357ae8,#1d4ed8)">🎯 발사 방식: ${modeTxt}</button></div>
     ${row('sfx', '🔊 효과음')}${row('bgm', '🎵 배경음악')}${row('vib', '📳 진동')}
     <div class="row"><button id="opt_gfx">🎨 그래픽: ${GFX[SET.gfx]}${SET.gfx === 'auto' ? (hq ? ' (지금 고화질)' : ' (지금 저화질)') : ''}</button></div>
     <div class="row"><button id="fillCoin">🧪 코인 가득 채우기 (테스트용)</button></div>
     <div class="row"><button class="primary" id="closeBtn">닫기</button></div>`);
   $('opt_diff').onclick = () => {
-    SET.diff = SET.diff === 'hard' ? 'easy' : 'hard';
+    SET.diff = DIFF_ORDER[(DIFF_ORDER.indexOf(SET.diff) + 1) % DIFF_ORDER.length];
     localStorage.setItem('shoot1_settings', JSON.stringify(SET)); applyDiff();
-    toast(SET.diff === 'hard' ? '🔥 어려움: 코르크가 떨어지니 과녁보다 위를 노려요!' : '🙂 쉬움으로 바꿨어요');
+    toast(D.toast);
     setGuide(defaultGuide()); $('setBtn').onclick();
   };
   $('opt_mode').onclick = () => {
